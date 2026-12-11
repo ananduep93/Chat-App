@@ -1,0 +1,129 @@
+rules_version = '2';
+
+// Security rules for Chat App. Every read and write from the phone app is checked here.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function me() { return request.auth.uid; }
+    function changed() { return request.resource.data.diff(resource.data).affectedKeys(); }
+
+    // ---------- users ----------
+    // Profiles are readable by signed-in users (needed to find contacts by phone number).
+    // The phone number must match the one verified by SMS, so nobody can claim someone else's number.
+    match /users/{uid} {
+      allow read: if signedIn();
+      allow create, update: if signedIn() && me() == uid
+        && request.resource.data.get('phone', '') == request.auth.token.phone_number;
+      allow delete: if false;
+    }
+
+    // ---------- chats ----------
+    match /chats/{chatId} {
+      function isMember() { return me() in resource.data.members; }
+      function isAdmin() { return me() in resource.data.get('admins', []); }
+
+      // Things any member may change: last message, counters, receipts, typing, personal flags.
+      function memberFields() {
+        return changed().hasOnly(['lastMessage', 'updatedAt', 'unread', 'delivered', 'read', 'typing',
+                                  'mutedBy', 'pinnedBy', 'archivedBy', 'clearedAt']);
+      }
+      function adminChange() {
+        return resource.data.type == 'group' && isAdmin()
+          && changed().hasOnly(['members', 'admins', 'name', 'description', 'photoUrl']);
+      }
+      function leaving() {
+        let d = request.resource.data;
+        let r = resource.data;
+        return r.type == 'group'
+          && d.members.toSet() == r.members.toSet().difference([me()].toSet())
+          && changed().hasOnly(['members', 'admins'])
+          && (d.admins.toSet() == r.admins.toSet().difference([me()].toSet())
+              || (me() in r.admins && d.admins.toSet().hasOnly(d.members.toSet()) && d.admins.size() >= 1));
+      }
+      function validDirect() {
+        let d = request.resource.data;
+        return d.members.size() == 2 && d.members[0] < d.members[1]
+          && chatId == d.members[0] + '_' + d.members[1];
+      }
+      function validGroup() {
+        let d = request.resource.data;
+        return d.admins == [me()] && d.name is string && d.name.size() > 0 && d.members.size() <= 1024;
+      }
+
+      allow read: if signedIn() && (resource == null || isMember());
+      allow create: if signedIn() && me() in request.resource.data.members
+        && ((request.resource.data.type == 'direct' && validDirect())
+            || (request.resource.data.type == 'group' && validGroup()));
+      allow update: if signedIn() && isMember() && (memberFields() || adminChange() || leaving());
+      allow delete: if false;
+
+      // ---------- messages: every message is saved here ----------
+      match /messages/{msgId} {
+        function chatData() { return get(/databases/$(database)/documents/chats/$(chatId)).data; }
+        function member() { return me() in chatData().members; }
+        function myReactionOnly() {
+          return changed().hasOnly(['reactions'])
+            && request.resource.data.get('reactions', {}).diff(resource.data.get('reactions', {})).affectedKeys().hasOnly([me()]);
+        }
+
+        allow read: if signedIn() && member();
+        allow create: if signedIn() && member() && request.resource.data.senderId == me()
+          && request.resource.data.get('text', '').size() <= 4096;
+        allow update: if signedIn() && member() && (
+          (resource.data.senderId == me()
+            && changed().hasOnly(['deletedForEveryone', 'text', 'mediaUrl', 'fileName', 'reactions', 'edited', 'deletedFor']))
+          || myReactionOnly()
+          || (changed().hasOnly(['deletedFor'])
+              && request.resource.data.deletedFor.toSet().difference(resource.data.get('deletedFor', []).toSet()) == [me()].toSet())
+        );
+        allow delete: if false;
+      }
+    }
+
+    // ---------- files (photos, voice notes, documents) ----------
+    // Stored in the database so the free plan works. Ids are random and only shared inside
+    // messages, profiles and statuses; each chunk holds at most ~700 KB.
+    match /blobs/{blobId} {
+      allow read: if signedIn();
+      allow create: if signedIn() && request.resource.data.owner == me()
+        && request.resource.data.size <= 5 * 1024 * 1024
+        && request.resource.data.chunks <= 8;
+      allow delete: if signedIn() && resource.data.owner == me();
+      allow update: if false;
+
+      match /chunks/{n} {
+        function blob() { return getAfter(/databases/$(database)/documents/blobs/$(blobId)).data; }
+        allow read: if signedIn();
+        allow create: if signedIn() && blob().owner == me()
+          && request.resource.data.data is bytes && request.resource.data.data.size() <= 720 * 1024;
+        allow delete: if signedIn() && get(/databases/$(database)/documents/blobs/$(blobId)).data.owner == me();
+        allow update: if false;
+      }
+    }
+
+    // ---------- status / stories (expire after 24 h) ----------
+    match /statuses/{id} {
+      allow read: if signedIn();
+      allow create: if signedIn() && request.resource.data.userId == me();
+      allow update: if signedIn() && (resource.data.userId == me()
+        || (changed().hasOnly(['viewers'])
+            && request.resource.data.viewers.toSet().difference(resource.data.viewers.toSet()) == [me()].toSet()));
+      allow delete: if signedIn() && resource.data.userId == me();
+    }
+
+    // ---------- calls (signalling for WebRTC) ----------
+    match /calls/{callId} {
+      function party() { return me() == resource.data.callerId || me() == resource.data.calleeId; }
+      allow read: if signedIn() && (resource == null || party());
+      allow create: if signedIn() && request.resource.data.callerId == me();
+      allow update: if signedIn() && party();
+      allow delete: if false;
+
+      match /{collection}/{candidateId} {
+        function callData() { return get(/databases/$(database)/documents/calls/$(callId)).data; }
+        allow read, create: if signedIn() && (me() == callData().callerId || me() == callData().calleeId);
+      }
+    }
+  }
+}

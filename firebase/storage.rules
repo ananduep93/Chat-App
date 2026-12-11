@@ -1,0 +1,29 @@
+rules_version = '2';
+
+// Files: profile photos, group photos, chat media and status photos.
+service firebase.storage {
+  match /b/{bucket}/o {
+    function signedIn() { return request.auth != null; }
+    function isImage() { return request.resource.contentType.matches('image/.*'); }
+    function chatMember(chatId) {
+      return request.auth.uid in firestore.get(/databases/(default)/documents/chats/$(chatId)).data.members;
+    }
+
+    match /profiles/{uid}/{file} {
+      allow read: if signedIn();
+      allow create: if signedIn() && request.auth.uid == uid && isImage() && request.resource.size < 5 * 1024 * 1024;
+    }
+    match /groups/{chatId}/{file} {
+      allow read: if signedIn();
+      allow create: if signedIn() && isImage() && request.resource.size < 5 * 1024 * 1024;
+    }
+    match /chats/{chatId}/{allPaths=**} {
+      allow read: if signedIn() && chatMember(chatId);
+      allow create: if signedIn() && chatMember(chatId) && request.resource.size < 50 * 1024 * 1024;
+    }
+    match /statuses/{uid}/{file} {
+      allow read: if signedIn();
+      allow create: if signedIn() && request.auth.uid == uid && isImage() && request.resource.size < 10 * 1024 * 1024;
+    }
+  }
+}
