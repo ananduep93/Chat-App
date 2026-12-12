@@ -148,10 +148,8 @@ fun HomeScreen(nav: NavController) {
           title = {
             Text(
               when (tab) { 0 -> "Chat App"; 1 -> "Updates"; else -> "Calls" },
-              style = MaterialTheme.typography.headlineSmall.copy(
-                brush = if (tab == 0) LocalChatColors.current.accentBrush else null,
-                color = if (tab == 0) androidx.compose.ui.graphics.Color.Unspecified else MaterialTheme.colorScheme.onSurface,
-              ),
+              style = if (tab == 0) MaterialTheme.typography.headlineSmall.copy(brush = LocalChatColors.current.accentBrush)
+                else MaterialTheme.typography.headlineSmall.copy(color = MaterialTheme.colorScheme.onSurface),
               fontWeight = FontWeight.ExtraBold, fontSize = 26.sp,
             )
           },
