@@ -26,6 +26,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.DarkMode
@@ -355,6 +357,7 @@ fun SettingsScreen(nav: NavController, onSignedOut: () -> Unit) {
           leadingContent = { Icon(Icons.Default.DarkMode, null) },
           modifier = Modifier.clickable { themeDialog = true },
         )
+        AccentPicker()
         ListItem(
           headlineContent = { Text("Wallpaper") },
           leadingContent = { Icon(Icons.Default.Wallpaper, null) },
@@ -503,5 +506,31 @@ fun SettingsScreen(nav: NavController, onSignedOut: () -> Unit) {
       TextButton({ logoutDialog = false; com.chatapp.messenger.push.SyncService.stop(context); scope.launch { Repo.signOut(); onSignedOut() } }) { Text("Log out", color = MaterialTheme.colorScheme.error) }
     },
     dismissButton = { TextButton({ logoutDialog = false }) { Text("Cancel") } },
+  )
+}
+
+@Composable
+private fun AccentPicker() {
+  val context = LocalContext.current
+  val current by Prefs.accent.collectAsState()
+  ListItem(
+    headlineContent = { Text("Accent colour") },
+    supportingContent = {
+      Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        com.chatapp.messenger.ui.theme.Accents.forEach { a ->
+          val on = a.key == current
+          Box(
+            Modifier.size(34.dp).clip(CircleShape)
+              .background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(a.light, a.second)))
+              .border(if (on) 3.dp else 0.dp, if (on) MaterialTheme.colorScheme.onSurface else Color.Transparent, CircleShape)
+              .clickable { Prefs.setAccent(context, a.key) },
+            contentAlignment = Alignment.Center,
+          ) {
+            if (on) Icon(Icons.Default.Check, a.label, tint = Color.White, modifier = Modifier.size(18.dp))
+          }
+        }
+      }
+    },
+    leadingContent = { Icon(Icons.Default.Palette, null) },
   )
 }

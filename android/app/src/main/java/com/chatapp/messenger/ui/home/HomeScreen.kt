@@ -148,8 +148,11 @@ fun HomeScreen(nav: NavController) {
           title = {
             Text(
               when (tab) { 0 -> "Chat App"; 1 -> "Updates"; else -> "Calls" },
-              color = if (tab == 0) Brand else MaterialTheme.colorScheme.onSurface,
-              fontWeight = FontWeight.SemiBold, fontSize = 24.sp,
+              style = MaterialTheme.typography.headlineSmall.copy(
+                brush = if (tab == 0) LocalChatColors.current.accentBrush else null,
+                color = if (tab == 0) androidx.compose.ui.graphics.Color.Unspecified else MaterialTheme.colorScheme.onSurface,
+              ),
+              fontWeight = FontWeight.ExtraBold, fontSize = 26.sp,
             )
           },
           actions = {
@@ -274,7 +277,7 @@ private fun ChatsTab(nav: NavController, archived: Boolean, onOpenArchived: () -
         color = LocalChatColors.current.muted, modifier = Modifier.fillMaxWidth().padding(40.dp),
       )
     }
-    items(list, key = { it.id }) { chat -> ChatRow(nav, chat, users, names.size) }
+    items(list, key = { it.id }) { chat -> Box(Modifier.animateItem()) { ChatRow(nav, chat, users, names.size) } }
   }
 }
 

@@ -118,8 +118,8 @@ fun MessageBubble(
   val colors = LocalChatColors.current
   val context = LocalContext.current
   val shape = RoundedCornerShape(
-    topStart = if (!mine && first) 0.dp else 10.dp, topEnd = if (mine && first) 0.dp else 10.dp,
-    bottomStart = 10.dp, bottomEnd = 10.dp,
+    topStart = if (!mine && first) 6.dp else 18.dp, topEnd = if (mine && first) 6.dp else 18.dp,
+    bottomStart = 18.dp, bottomEnd = 18.dp,
   )
   Box(
     Modifier.fillMaxWidth()
@@ -130,7 +130,7 @@ fun MessageBubble(
     Box {
       Surface(
         color = if (mine) colors.bubbleOut else colors.bubbleIn,
-        shape = shape, shadowElevation = 0.5.dp,
+        shape = shape, shadowElevation = if (mine) 0.dp else 1.dp,
         modifier = Modifier.widthIn(min = 80.dp, max = 320.dp)
           .combinedClickable(onClick = {}, onLongClick = onLongPress, onDoubleClick = onDoubleTap),
       ) {

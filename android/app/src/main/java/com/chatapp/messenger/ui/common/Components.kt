@@ -38,7 +38,7 @@ import java.util.Date
 import java.util.Locale
 
 private val avatarColors = listOf(
-  0xFF00A884, 0xFF53BDEB, 0xFFFF7EB3, 0xFFFFB74D, 0xFF9575CD, 0xFF4DB6AC, 0xFFE57373, 0xFF7986CB,
+  0xFF6366F1, 0xFF0EA5E9, 0xFFEC4899, 0xFFF59E0B, 0xFF8B5CF6, 0xFF14B8A6, 0xFFEF4444, 0xFF22C55E,
 ).map { Color(it) }
 
 @Composable
@@ -48,7 +48,13 @@ fun Avatar(url: String?, name: String, size: Dp, modifier: Modifier = Modifier, 
       AsyncImage(model = url, contentDescription = name, contentScale = ContentScale.Crop, modifier = Modifier.size(size))
     } else {
       val bg = if (name.isBlank()) Color(0xFF8696A0) else avatarColors[(name.hashCode() and 0x7fffffff) % avatarColors.size]
-      Box(Modifier.size(size).background(if (group) Color(0xFF8696A0) else bg), contentAlignment = Alignment.Center) {
+      val base = if (group) Color(0xFF64748B) else bg
+      Box(
+        Modifier.size(size).background(
+          androidx.compose.ui.graphics.Brush.linearGradient(listOf(base, androidx.compose.ui.graphics.lerp(base, Color.White, 0.28f)))
+        ),
+        contentAlignment = Alignment.Center,
+      ) {
         val letters = name.split(" ").filter { it.isNotBlank() && it[0].isLetter() }.take(2).joinToString("") { it.take(1).uppercase() }
         if (group || letters.isEmpty()) {
           Icon(if (group) Icons.Default.Group else Icons.Default.Person, null, tint = Color.White, modifier = Modifier.size(size * 0.6f))

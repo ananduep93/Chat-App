@@ -34,6 +34,11 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 import androidx.navigation.compose.NavHost
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.chatapp.messenger.data.ContactBook
@@ -74,7 +79,8 @@ class MainActivity : ComponentActivity() {
     val configured = Repo.isConfigured(this)
     setContent {
       val theme by Prefs.theme.collectAsState()
-      ChatTheme(theme) {
+      val accent by Prefs.accent.collectAsState()
+      ChatTheme(theme, accent) {
         Surface(color = MaterialTheme.colorScheme.background) {
           if (!configured) SetupNeededScreen() else AppNav()
         }
@@ -115,7 +121,13 @@ class MainActivity : ComponentActivity() {
   private fun AppNav() {
     val nav = rememberNavController()
     val start = if (Repo.auth.currentUser == null) "login" else "home"
-    NavHost(nav, startDestination = start) {
+    NavHost(
+      nav, startDestination = start,
+      enterTransition = { slideInHorizontally(tween(280)) { it / 5 } + fadeIn(tween(220)) },
+      exitTransition = { slideOutHorizontally(tween(280)) { -it / 10 } + fadeOut(tween(200)) },
+      popEnterTransition = { slideInHorizontally(tween(280)) { -it / 10 } + fadeIn(tween(220)) },
+      popExitTransition = { slideOutHorizontally(tween(280)) { it / 5 } + fadeOut(tween(200)) },
+    ) {
       composable("login") {
         LoginScreen(onDone = {
           nav.navigate("home") { popUpTo("login") { inclusive = true } }

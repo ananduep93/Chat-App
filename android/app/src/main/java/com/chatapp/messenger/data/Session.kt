@@ -118,14 +118,22 @@ object Prefs {
   private const val FILE = "settings"
   private val _theme = MutableStateFlow("system")
   val theme: StateFlow<String> = _theme
+  private val _accent = MutableStateFlow("violet")
+  val accent: StateFlow<String> = _accent
 
   fun init(context: Context) {
     _theme.value = context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getString("theme", "system") ?: "system"
+    _accent.value = context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getString("accent", "violet") ?: "violet"
   }
 
   fun setTheme(context: Context, mode: String) {
     _theme.value = mode
     context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putString("theme", mode).apply()
+  }
+
+  fun setAccent(context: Context, key: String) {
+    _accent.value = key
+    context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putString("accent", key).apply()
   }
 
   fun wallpaper(context: Context): Long = context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getLong("wallpaper", 0L)

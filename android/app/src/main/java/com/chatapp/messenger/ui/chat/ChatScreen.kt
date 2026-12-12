@@ -384,7 +384,7 @@ fun ChatScreen(nav: NavController, chatId: String) {
       Box(Modifier.weight(1f)) {
         LazyColumn(state = listState, reverseLayout = true, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 8.dp)) {
           items(rows, key = { r -> when (r) { is Row_.Day -> r.key; is Row_.Msg -> r.m.id } }) { r ->
-            when (r) {
+            Box(Modifier.animateItem()) { when (r) {
               is Row_.Day -> DayChip(r.label)
               is Row_.Msg -> if (r.m.type == "system") {
                 SystemMessage(r.m.text, if (r.m.senderId.isBlank()) "" else ContactBook.displayName(users[r.m.senderId]))
@@ -406,7 +406,7 @@ fun ChatScreen(nav: NavController, chatId: String) {
                 },
                 onImageClick = { viewImage = it },
               )
-            }
+            } }
           }
           if (rows.isEmpty() && search.isBlank()) item {
             Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
@@ -614,7 +614,7 @@ private fun Composer(
     Spacer(Modifier.width(6.dp))
     val sendMode = text.isNotBlank()
     Box(
-      Modifier.size(50.dp).clip(CircleShape).background(Brand)
+      Modifier.size(50.dp).clip(CircleShape).background(colors.accentBrush)
         .then(
           if (sendMode) Modifier.clickable(onClick = onSend)
           else Modifier.pointerInput(Unit) {
