@@ -150,12 +150,18 @@ object CallManager {
         val offer = peer.createOfferAwait(constraints(video))
         peer.setLocalAwait(offer)
         ref.update("offer", mapOf("type" to offer.type.canonicalForm(), "sdp" to offer.description)).await()
+        // Ring the other phone even if their app is closed (needs the push server).
+        com.chatapp.messenger.push.PushSender.call(ref.id)
         listenCandidates(ref.id, "calleeCandidates")
         watchCallDoc(ref.id)
         startRingback()
         timeoutJob = scope.launch {
           delay(45_000)
-          if (_state.value.phase == Phase.Calling) { markStatus(ref.id, "missed"); end("No answer") }
+          if (_state.value.phase == Phase.Calling) {
+            markStatus(ref.id, "missed")
+            com.chatapp.messenger.push.PushSender.callEnded(ref.id)
+            end("No answer")
+          }
         }
       } catch (e: Exception) {
         Log.e(TAG, "outgoing failed", e)
@@ -223,7 +229,10 @@ object CallManager {
   fun hangUp() {
     val s = _state.value
     when (s.phase) {
-      Phase.Calling -> markStatus(s.callId, "cancelled")
+      Phase.Calling -> {
+        markStatus(s.callId, "cancelled")
+        com.chatapp.messenger.push.PushSender.callEnded(s.callId)
+      }
       Phase.Incoming -> markStatus(s.callId, "declined")
       Phase.Connecting, Phase.Connected -> markStatus(s.callId, "ended")
       else -> {}

@@ -38,6 +38,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -58,15 +59,12 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
-import com.chatapp.messenger.data.Chat
-import com.chatapp.messenger.data.ContactBook
 import com.chatapp.messenger.data.Message
 import com.chatapp.messenger.data.Repo
-import com.chatapp.messenger.data.User
 import com.chatapp.messenger.data.VoicePlayer
 import com.chatapp.messenger.data.previewOf
 import com.chatapp.messenger.ui.common.Ticks
-import com.chatapp.messenger.ui.common.deliveryOf
+import com.chatapp.messenger.ui.common.Delivery
 import com.chatapp.messenger.ui.common.formatDuration
 import com.chatapp.messenger.ui.common.formatSize
 import com.chatapp.messenger.ui.common.timeOf
@@ -104,8 +102,10 @@ fun DayChip(label: String) {
 @Composable
 fun MessageBubble(
   m: Message,
-  chat: Chat,
-  users: Map<String, User>,
+  isGroup: Boolean,
+  senderName: String,
+  replySenderName: String,
+  delivery: Delivery,
   first: Boolean,
   highlight: String,
   selected: Boolean,
@@ -135,9 +135,9 @@ fun MessageBubble(
           .combinedClickable(onClick = {}, onLongClick = onLongPress, onDoubleClick = onDoubleTap),
       ) {
         Column(Modifier.width(IntrinsicSize.Max).padding(4.dp)) {
-          if (chat.isGroup && !mine && first) {
+          if (isGroup && !mine && first) {
             Text(
-              ContactBook.displayName(users[m.senderId]), color = nameColor(m.senderId), fontSize = 13.sp,
+              senderName, color = nameColor(m.senderId), fontSize = 13.sp,
               fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 6.dp, end = 6.dp, top = 2.dp),
               maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
@@ -153,7 +153,7 @@ fun MessageBubble(
             ) {
               Box(Modifier.width(4.dp).height(48.dp).background(nameColor(r.senderId)))
               Column(Modifier.padding(horizontal = 8.dp, vertical = 5.dp)) {
-                Text(ContactBook.displayName(users[r.senderId]), color = nameColor(r.senderId), fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                Text(replySenderName, color = nameColor(r.senderId), fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1)
                 Text(previewOf(r.type, r.text).ifBlank { "Message" }, fontSize = 13.sp, color = colors.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
               }
             }
@@ -164,7 +164,7 @@ fun MessageBubble(
               Text(timeOf(context, m.createdAt), fontSize = 11.sp, color = tint)
               if (mine && !m.deletedForEveryone) {
                 Spacer(Modifier.width(3.dp))
-                Ticks(deliveryOf(chat, m.createdAt, m.pending), tint = tint)
+                Ticks(delivery, tint = tint)
               }
             }
           }
@@ -183,7 +183,7 @@ fun MessageBubble(
                   meta(Color.White)
                 }
               }
-              if (m.text.isNotBlank()) TextWithMeta(linkify(m.text, highlight), meta = meta)
+              if (m.text.isNotBlank()) TextWithMeta(remember(m.text, highlight) { linkify(m.text, highlight) }, meta = meta)
             }
             m.type == "voice" -> VoiceContent(m, meta)
             m.type == "document" -> {
@@ -224,8 +224,10 @@ fun MessageBubble(
               }
             }
             else -> {
-              val big = emojiOnly.matches(m.text) && m.text.isNotBlank()
-              TextWithMeta(linkify(m.text, highlight), big = big, meta = meta)
+              // Remembered: the link and emoji checks used to run again on every redraw of every bubble.
+              val big = remember(m.text) { emojiOnly.matches(m.text) && m.text.isNotBlank() }
+              val styled = remember(m.text, highlight) { linkify(m.text, highlight) }
+              TextWithMeta(styled, big = big, meta = meta)
             }
           }
         }

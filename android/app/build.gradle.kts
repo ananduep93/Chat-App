@@ -9,6 +9,13 @@ if (file("google-services.json").exists()) {
   apply(plugin = "com.google.gms.google-services")
 }
 
+// Address of the free push server that sends notifications when the app is closed (see /push-server).
+// Set it in android/gradle.properties (CHATAPP_PUSH_URL=https://…) or as an environment variable.
+// Left empty, the app works as before and simply sends no push requests.
+val pushUrl: String = (findProperty("CHATAPP_PUSH_URL") as String?)
+  ?: System.getenv("CHATAPP_PUSH_URL")
+  ?: ""
+
 android {
   namespace = "com.chatapp.messenger"
   compileSdk {
@@ -19,8 +26,9 @@ android {
     applicationId = "com.chatapp.messenger"
     minSdk = 26
     targetSdk = 37
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = 2
+    versionName = "1.1"
+    buildConfigField("String", "PUSH_URL", "\"${pushUrl.trim().replace("\"", "")}\"")
   }
 
   buildTypes {

@@ -30,7 +30,7 @@ A WhatsApp-style messenger.
 | Google sign-in | Firebase Authentication |
 | Save every message, chat, status, call | Cloud Firestore (database) |
 | Photos, voice notes, documents | Also Firestore: each file is split into pieces of up to 700 KB (`blobs` collection) |
-| Notifications | A background service in the app keeps a live database connection (shows a quiet "Chat App is active" notification) |
+| Notifications | A free push server on Vercel (`push-server/`) sends Firebase Cloud Messaging pushes, so the app doesn't need to keep running. Optional: "Stay connected in background" in Settings keeps a live connection instead (with a permanent "Chat App is active" notification) |
 
 There is no server for you to run or keep online, and nothing to pay for a small group of users.
 Free-plan limits: 1 GB stored, 50,000 reads and 20,000 writes per day. Photos are compressed to about 200–400 KB;

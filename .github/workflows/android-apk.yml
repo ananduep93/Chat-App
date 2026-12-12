@@ -1,15 +1,19 @@
-# Builds a debug APK of the Android app on every push to main.
+# Builds a debug APK of the Android app on every push (main and other branches).
 # Download it from the Actions tab: open the latest run, then "chat-app-debug-apk" under Artifacts.
+# Without the GOOGLE_SERVICES_JSON secret the code is still compiled (to catch mistakes), but no
+# APK is uploaded, because an APK without it can't sign in.
 #
 # Secrets (repo Settings -> Secrets and variables -> Actions):
 #   GOOGLE_SERVICES_JSON   (required) the whole text of android/app/google-services.json
 #   DEBUG_KEYSTORE_BASE64  (needed for Google sign-in) your laptop's debug.keystore as base64,
 #                          so the APK has the same SHA-1 that is already saved in Firebase.
+# Variable (optional, Settings -> Secrets and variables -> Actions -> Variables):
+#   CHATAPP_PUSH_URL       address of the push server, e.g. https://your-app.vercel.app/api/notify
 name: Build Android APK
 
 on:
   push:
-    branches: [main]
+    branches: ["**"]
   workflow_dispatch: # lets you start a build by hand from the Actions tab
 
 permissions:
@@ -33,14 +37,17 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
 
       - name: Add google-services.json from the secret
+        id: firebase
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
           if [ -z "$GOOGLE_SERVICES_JSON" ]; then
-            echo "::error::Add the GOOGLE_SERVICES_JSON secret (Settings -> Secrets and variables -> Actions)."
-            exit 1
+            echo "::warning::No GOOGLE_SERVICES_JSON secret, so this run only checks that the code compiles and uploads no APK. Add it in Settings -> Secrets and variables -> Actions."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
           printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+          echo "ready=true" >> "$GITHUB_OUTPUT"
 
       - name: Sign with the same debug key as your laptop
         env:
@@ -58,11 +65,14 @@ jobs:
           keytool -list -v -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android | grep -E "SHA1|SHA256"
 
       - name: Build debug APK
+        env:
+          CHATAPP_PUSH_URL: ${{ vars.CHATAPP_PUSH_URL }}
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug --stacktrace
 
       - uses: actions/upload-artifact@v4
+        if: steps.firebase.outputs.ready == 'true'
         with:
           name: chat-app-debug-apk
           path: android/app/build/outputs/apk/debug/*.apk

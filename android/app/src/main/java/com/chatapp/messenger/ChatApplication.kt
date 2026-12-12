@@ -6,6 +6,8 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import com.chatapp.messenger.data.Prefs
 import com.chatapp.messenger.data.Repo
+import com.chatapp.messenger.data.Session
+import androidx.lifecycle.lifecycleScope
 import com.chatapp.messenger.push.Notifications
 import com.google.firebase.FirebaseApp
 
@@ -34,11 +36,18 @@ class ChatApplication : Application(), coil3.SingletonImageLoader.Factory {
     // Online / last seen: online while the app is in the foreground, with a heartbeat.
     ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
       override fun onStart(owner: LifecycleOwner) {
-        if (Repo.uid.isNotEmpty()) handler.post(heartbeat)
+        if (Repo.uid.isEmpty()) return
+        handler.post(heartbeat)
+        // Back from the background: listen to the database again.
+        if (Session.paused) Session.start(owner.lifecycleScope, this@ChatApplication)
       }
       override fun onStop(owner: LifecycleOwner) {
         handler.removeCallbacks(heartbeat)
         Repo.setOnline(false)
+        // Leaving the app: stop the live connection so the app doesn't keep running in the
+        // background. New messages then arrive as push notifications. Only the optional
+        // "Stay connected in background" setting keeps the connection open.
+        if (!Prefs.backgroundConnection(this@ChatApplication)) Session.pause()
       }
     })
   }

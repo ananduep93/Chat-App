@@ -51,8 +51,11 @@ object Repo {
 
   // ---------- listeners as flows ----------
 
-  private fun <T> Query.asFlow(map: (QuerySnapshot) -> T): Flow<T> = callbackFlow {
-    val reg = addSnapshotListener(MetadataChanges.INCLUDE) { snap, err ->
+  // Listeners only fire when the data changes. Metadata-only events (from cache -> from server)
+  // doubled the number of updates and made every screen redraw twice. Only the message list asks
+  // for them, so the clock icon turns into a tick as soon as the server has the message.
+  private fun <T> Query.asFlow(includeMetadata: Boolean = false, map: (QuerySnapshot) -> T): Flow<T> = callbackFlow {
+    val reg = addSnapshotListener(if (includeMetadata) MetadataChanges.INCLUDE else MetadataChanges.EXCLUDE) { snap, err ->
       if (err != null) Log.w(TAG, "query failed", err)
       if (snap != null) trySend(map(snap))
     }
@@ -60,7 +63,7 @@ object Repo {
   }
 
   private fun <T> DocumentReference.asFlow(map: (DocumentSnapshot) -> T?): Flow<T?> = callbackFlow {
-    val reg = addSnapshotListener(MetadataChanges.INCLUDE) { snap, err ->
+    val reg = addSnapshotListener(MetadataChanges.EXCLUDE) { snap, err ->
       if (err != null) Log.w(TAG, "doc failed", err)
       if (snap != null) trySend(if (snap.exists()) map(snap) else null)
     }
@@ -272,7 +275,7 @@ object Repo {
   // ---------- messages ----------
 
   fun messagesFlow(chatId: String, limit: Long): Flow<List<Message>> =
-    messages(chatId).orderBy("createdAt").limitToLast(limit).asFlow { s -> s.documents.map { it.toMessage(chatId) } }
+    messages(chatId).orderBy("createdAt").limitToLast(limit).asFlow(includeMetadata = true) { s -> s.documents.map { it.toMessage(chatId) } }
 
   /**
    * Saves a message and updates the chat's last message and unread counters in one batch.
@@ -298,6 +301,8 @@ object Repo {
     )
     chat.members.filter { it != uid }.forEach { chatUpdate["unread.$it"] = FieldValue.increment(1) }
     db.batch().set(ref, data).update(chatRef(chat.id), chatUpdate).commit()
+      // Once the server has the message, ask the push server to notify the other members.
+      .addOnSuccessListener { com.chatapp.messenger.push.PushSender.message(chat.id, ref.id) }
       .addOnFailureListener { Log.e(TAG, "send failed", it) }
   }
 

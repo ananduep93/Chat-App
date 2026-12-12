@@ -1,0 +1,9 @@
+{
+  "name": "chat-app-push-server",
+  "private": true,
+  "description": "Free push notification sender for Chat App (runs as one Vercel function).",
+  "engines": { "node": ">=20" },
+  "dependencies": {
+    "firebase-admin": "^14.6.0"
+  }
+}
