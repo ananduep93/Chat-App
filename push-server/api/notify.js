@@ -30,7 +30,9 @@ function firebase() {
 
 function preview(msg) {
   switch (msg.type) {
-    case "image": return "📷 " + (msg.text || "Photo");
+    case "image": return msg.viewOnce ? "1️⃣ Photo" : "📷 " + (msg.text || "Photo");
+    case "video": return "🎬 " + (msg.text || "Video");
+    case "poll": return "📊 " + (msg.text || "Poll");
     case "voice": return "🎤 Voice message";
     case "document": return "📄 " + (msg.fileName || "Document");
     case "location": return "📍 Location";

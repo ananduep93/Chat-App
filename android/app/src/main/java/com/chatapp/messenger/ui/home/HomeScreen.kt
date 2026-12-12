@@ -163,6 +163,7 @@ fun HomeScreen(nav: NavController) {
               DropdownMenu(menu, { menu = false }) {
                 DropdownMenuItem({ Text("New group") }, { menu = false; nav.navigate("newgroup") })
                 DropdownMenuItem({ Text("Archived chats") }, { menu = false; tab = 0; showArchived = true })
+                DropdownMenuItem({ Text("Starred messages") }, { menu = false; nav.navigate("starred") })
                 DropdownMenuItem({ Text("Settings") }, { menu = false; nav.navigate("settings") })
               }
             }

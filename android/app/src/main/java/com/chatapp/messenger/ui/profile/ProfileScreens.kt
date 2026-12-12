@@ -26,6 +26,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Call
@@ -348,9 +349,25 @@ fun SettingsScreen(nav: NavController, onSignedOut: () -> Unit) {
           leadingContent = { Icon(Icons.Default.Block, null) },
           modifier = Modifier.clickable { blockedDialog = true },
         )
+        val lockOn by com.chatapp.messenger.security.AppLock.enabled.collectAsState()
+        ListItem(
+          headlineContent = { Text("App lock") },
+          supportingContent = { Text("Ask for your fingerprint, face or screen lock to open the app") },
+          leadingContent = { Icon(Icons.Default.Lock, null) },
+          trailingContent = {
+            Switch(lockOn, { on ->
+              (context as? androidx.fragment.app.FragmentActivity)?.let { com.chatapp.messenger.security.AppLock.setEnabled(it, on) }
+            })
+          },
+        )
       }
       item { SectionLabel("Chats") }
       item {
+        ListItem(
+          headlineContent = { Text("Starred messages") },
+          leadingContent = { Icon(Icons.Default.Star, null) },
+          modifier = Modifier.clickable { nav.navigate("starred") },
+        )
         ListItem(
           headlineContent = { Text("Theme") },
           supportingContent = { Text(when (theme) { "light" -> "Light"; "dark" -> "Dark"; else -> "System default" }) },

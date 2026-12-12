@@ -53,6 +53,8 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Poll
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.LocationOn
@@ -194,6 +196,11 @@ fun ChatScreen(nav: NavController, chatId: String) {
   var menu by remember { mutableStateOf(false) }
   var searching by remember { mutableStateOf(false) }
   var muteDialog by remember { mutableStateOf(false) }
+  var showPoll by remember { mutableStateOf(false) }
+  var disappearDialog by remember { mutableStateOf(false) }
+  var viewOnceMsg by remember { mutableStateOf<Message?>(null) }
+  var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+  LaunchedEffect(Unit) { while (true) { delay(30_000); now = System.currentTimeMillis() } }
   var search by remember { mutableStateOf("") }
   var uploads by remember { mutableIntStateOf(0) }
   var askLocation by remember { mutableStateOf(false) }
@@ -246,8 +253,9 @@ fun ChatScreen(nav: NavController, chatId: String) {
   val clearedAt = c.clearedAt[Repo.uid] ?: 0
 
   // ----- rows (newest first, because the list is reversed) -----
-  val visible = remember(messages, clearedAt, search) {
-    messages.filter { it.createdAt > clearedAt && Repo.uid !in it.deletedFor }
+  LaunchedEffect(messages, now) { Repo.sweepExpired(c, messages) }
+  val visible = remember(messages, clearedAt, search, now) {
+    messages.filter { it.createdAt > clearedAt && Repo.uid !in it.deletedFor && (it.expiresAt == 0L || it.expiresAt > now) }
       .filter { search.isBlank() || (!it.deletedForEveryone && it.text.contains(search, ignoreCase = true)) }
   }
   val rows = remember(visible) {
@@ -283,7 +291,18 @@ fun ChatScreen(nav: NavController, chatId: String) {
       } finally { uploads-- }
     }
   }
-  val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { pendingImage = it }
+  val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(10)) { uris ->
+    when {
+      uris.size == 1 -> pendingImage = uris.first()
+      uris.size > 1 -> {
+        val r = replyTo; replyTo = null
+        launchUpload { uris.forEachIndexed { i, u -> Repo.sendImage(context, c, u, "", if (i == 0) r else null) } }
+      }
+    }
+  }
+  val pickVideo = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+    if (uri != null) { val r = replyTo; replyTo = null; launchUpload { Repo.sendVideo(context, c, uri, "", r) } }
+  }
   val pickDoc = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
     if (uri != null) { val r = replyTo; replyTo = null; launchUpload { Repo.sendDocument(context, c, uri, r) } }
   }
@@ -308,7 +327,10 @@ fun ChatScreen(nav: NavController, chatId: String) {
     if (t.isEmpty()) return
     val e = editing
     if (e != null) { Repo.editText(c, e, t); editing = null }
-    else { Repo.sendText(c, t, replyTo); replyTo = null }
+    else {
+      val mentions = if (c.isGroup) c.members.filter { it != Repo.uid && t.contains("@" + ContactBook.displayName(users[it])) } else emptyList()
+      Repo.sendText(c, t, replyTo, mentions = mentions); replyTo = null
+    }
     text = ""
   }
 
@@ -363,6 +385,11 @@ fun ChatScreen(nav: NavController, chatId: String) {
             DropdownMenu(menu, { menu = false }) {
               DropdownMenuItem({ Text(if (c.isGroup) "Group info" else "View contact") }, { menu = false; nav.navigate("info/$chatId") })
               DropdownMenuItem({ Text("Search") }, { menu = false; searching = true })
+              DropdownMenuItem({ Text("Starred messages") }, { menu = false; nav.navigate("starred/$chatId") })
+              if (isMember) DropdownMenuItem(
+                { Text("Disappearing messages" + if (c.disappearAfter > 0) " · " + com.chatapp.messenger.data.disappearLabel(c.disappearAfter) else "") },
+                { menu = false; disappearDialog = true },
+              )
               val muted = com.chatapp.messenger.ui.common.isMuted(c)
               DropdownMenuItem({ Text(if (muted) "Unmute notifications" else "Mute notifications") }, {
                 menu = false
@@ -405,6 +432,8 @@ fun ChatScreen(nav: NavController, chatId: String) {
                   else Toast.makeText(context, "Original message isn't loaded", Toast.LENGTH_SHORT).show()
                 },
                 onImageClick = { viewImage = it },
+                onVote = { i -> if (isMember) Repo.vote(chatId, r.m, i) },
+                onViewOnce = { viewOnceMsg = r.m },
               )
             } }
           }
@@ -431,6 +460,11 @@ fun ChatScreen(nav: NavController, chatId: String) {
       }
       editing?.let { e -> ComposerBanner("Edit message", e.text, Icons.Default.Edit) { editing = null; text = "" } }
 
+      if (c.isGroup && isMember && editing == null) mentionQuery(text)?.let { q ->
+        MentionBar(c.members.mapNotNull { users[it] }, q) { u ->
+          text = text.substring(0, text.lastIndexOf('@')) + "@" + ContactBook.displayName(u) + " "
+        }
+      }
       when {
         !isMember -> InfoBar("You can't send messages to this group because you're no longer a member.")
         iBlocked -> InfoBar("You blocked this contact. Tap to unblock.") { other?.let { Repo.setBlocked(it.uid, false) } }
@@ -471,15 +505,21 @@ fun ChatScreen(nav: NavController, chatId: String) {
 
   // ----- sheets & dialogs -----
   if (showAttach) ModalBottomSheet(onDismissRequest = { showAttach = false }) {
-    Row(Modifier.fillMaxWidth().padding(16.dp, 8.dp, 16.dp, 32.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-      AttachOption(Icons.AutoMirrored.Filled.InsertDriveFile, "Document", Color(0xFF7F66FF)) { showAttach = false; pickDoc.launch(arrayOf("*/*")) }
+    Column(Modifier.fillMaxWidth().padding(16.dp, 8.dp, 16.dp, 32.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+      AttachOption(Icons.AutoMirrored.Filled.InsertDriveFile, "Document", Color(0xFF6366F1)) { showAttach = false; pickDoc.launch(arrayOf("*/*")) }
       AttachOption(Icons.Default.CameraAlt, "Camera", Color(0xFFFF2E74)) {
         showAttach = false
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) openCamera()
         else cameraPermission.launch(Manifest.permission.CAMERA)
       }
-      AttachOption(Icons.Default.Image, "Gallery", Color(0xFFC861FA)) {
+      AttachOption(Icons.Default.Image, "Photos", Color(0xFFA855F7)) {
         showAttach = false; pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+      }
+    }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+      AttachOption(Icons.Default.Videocam, "Video", Color(0xFFF97316)) {
+        showAttach = false; pickVideo.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
       }
       AttachOption(Icons.Default.LocationOn, "Location", Color(0xFF1FA855)) {
         showAttach = false
@@ -488,8 +528,22 @@ fun ChatScreen(nav: NavController, chatId: String) {
         if (granted) askLocation = true
         else locationPermission.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
       }
+      AttachOption(Icons.Default.Poll, "Poll", Color(0xFF14B8A6)) { showAttach = false; showPoll = true }
+    }
     }
   }
+
+  if (showPoll) PollDialog(onDismiss = { showPoll = false }) { q, options ->
+    showPoll = false
+    Repo.sendPoll(c, q, options)
+  }
+
+  if (disappearDialog) DisappearingDialog(c.disappearAfter, onDismiss = { disappearDialog = false }) { ms ->
+    disappearDialog = false
+    if (ms != c.disappearAfter) Repo.setDisappearing(c, ms)
+  }
+
+  viewOnceMsg?.let { m -> ViewOnceViewer(chatId, m) { viewOnceMsg = null } }
 
   if (askLocation) AlertDialog(
     onDismissRequest = { askLocation = false },
@@ -509,10 +563,10 @@ fun ChatScreen(nav: NavController, chatId: String) {
   )
 
   pendingImage?.let { uri ->
-    ImageSendDialog(uri, onDismiss = { pendingImage = null }) { caption ->
+    ImageSendDialog(uri, onDismiss = { pendingImage = null }) { caption, once ->
       pendingImage = null
       val r = replyTo; replyTo = null
-      launchUpload { Repo.sendImage(context, c, uri, caption, r) }
+      launchUpload { Repo.sendImage(context, c, uri, caption, r, viewOnce = once) }
     }
   }
 
@@ -531,11 +585,15 @@ fun ChatScreen(nav: NavController, chatId: String) {
       }
       Column(Modifier.padding(bottom = 24.dp)) {
         if (!m.deletedForEveryone && isMember) SheetAction(Icons.AutoMirrored.Filled.Reply, "Reply") { replyTo = m; editing = null; actionFor = null }
+        if (!m.deletedForEveryone) {
+          val starred = Repo.uid in m.starredBy
+          SheetAction(Icons.Default.Star, if (starred) "Unstar" else "Star") { Repo.setStarred(chatId, m, !starred); actionFor = null }
+        }
         if (!m.deletedForEveryone && m.text.isNotBlank()) SheetAction(Icons.Default.ContentCopy, "Copy") {
           scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("message", m.text))) }
           actionFor = null
         }
-        if (!m.deletedForEveryone) SheetAction(Icons.Default.Shortcut, "Forward") { forwardMsg = m; actionFor = null }
+        if (!m.deletedForEveryone && !m.viewOnce && m.type != "poll") SheetAction(Icons.Default.Shortcut, "Forward") { forwardMsg = m; actionFor = null }
         if (mine && m.type == "text" && !m.deletedForEveryone && System.currentTimeMillis() - m.createdAt < 15 * 60_000) {
           SheetAction(Icons.Default.Edit, "Edit") { editing = m; replyTo = null; text = m.text; actionFor = null }
         }
@@ -709,8 +767,9 @@ fun ImageViewer(url: String, onClose: () -> Unit) {
 }
 
 @Composable
-private fun ImageSendDialog(uri: Uri, onDismiss: () -> Unit, onSend: (String) -> Unit) {
+private fun ImageSendDialog(uri: Uri, onDismiss: () -> Unit, onSend: (String, Boolean) -> Unit) {
   var caption by remember { mutableStateOf("") }
+  var once by remember { mutableStateOf(false) }
   Dialog(onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
     Column(Modifier.fillMaxSize().background(Color.Black).imePadding()) {
       IconButton(onDismiss, Modifier.padding(top = 32.dp)) { Icon(Icons.Default.Close, "Cancel", tint = Color.White) }
@@ -723,8 +782,14 @@ private fun ImageSendDialog(uri: Uri, onDismiss: () -> Unit, onSend: (String) ->
             focusedTextColor = Color.White, unfocusedTextColor = Color.White, focusedBorderColor = Brand,
           ),
         )
-        Spacer(Modifier.width(8.dp))
-        Box(Modifier.size(52.dp).clip(CircleShape).background(Brand).clickable { onSend(caption.trim()) }, contentAlignment = Alignment.Center) {
+        Spacer(Modifier.width(6.dp))
+        // "1" button: the photo can be opened only once.
+        Box(
+          Modifier.size(40.dp).clip(CircleShape).background(if (once) Brand else Color.White.copy(alpha = 0.18f)).clickable { once = !once },
+          contentAlignment = Alignment.Center,
+        ) { Text("1", color = Color.White, fontWeight = FontWeight.Bold) }
+        Spacer(Modifier.width(6.dp))
+        Box(Modifier.size(52.dp).clip(CircleShape).background(Brand).clickable { onSend(caption.trim(), once) }, contentAlignment = Alignment.Center) {
           Icon(Icons.AutoMirrored.Filled.Send, "Send", tint = Color.White)
         }
       }

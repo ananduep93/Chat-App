@@ -73,6 +73,7 @@ import com.chatapp.messenger.ui.theme.LocalChatColors
 
 private val nameColors = listOf(0xFF1FA855, 0xFF35A5E0, 0xFFE542A3, 0xFFF79F1B, 0xFF7F66FF, 0xFFD3396D, 0xFF029D8B, 0xFFB4876E).map { Color(it) }
 private val urlRegex = Regex("""(https?://[^\s]+[^\s.,:;"')\]])|(www\.[^\s]+[^\s.,:;"')\]])""")
+private val mentionRegex = Regex("""(?<=^|\s)@[\p{L}\p{N}_.]+""")
 private val emojiOnly = Regex("""^(?:\p{So}|\p{Sk}|\p{Cs}|‍|️|\s){1,16}$""")
 
 fun nameColor(uid: String) = nameColors[(uid.hashCode() and 0x7fffffff) % nameColors.size]
@@ -113,6 +114,8 @@ fun MessageBubble(
   onDoubleTap: () -> Unit,
   onQuoteClick: (String) -> Unit,
   onImageClick: (String) -> Unit,
+  onVote: (Int) -> Unit = {},
+  onViewOnce: () -> Unit = {},
 ) {
   val mine = m.senderId == Repo.uid
   val colors = LocalChatColors.current
@@ -160,6 +163,8 @@ fun MessageBubble(
           }
           val meta: @Composable (Color) -> Unit = { tint ->
             Row(verticalAlignment = Alignment.CenterVertically) {
+              if (Repo.uid in m.starredBy && !m.deletedForEveryone) Text("★ ", fontSize = 11.sp, color = tint)
+              if (m.expiresAt > 0 && !m.deletedForEveryone) Text("⏱ ", fontSize = 10.sp, color = tint)
               if (m.edited && !m.deletedForEveryone) Text("Edited ", fontSize = 11.sp, color = tint)
               Text(timeOf(context, m.createdAt), fontSize = 11.sp, color = tint)
               if (mine && !m.deletedForEveryone) {
@@ -173,6 +178,12 @@ fun MessageBubble(
               AnnotatedString(if (mine) "🚫 You deleted this message" else "🚫 This message was deleted"),
               italic = true, meta = meta,
             )
+            m.type == "image" && m.viewOnce -> ViewOnceContent(m, mine, onViewOnce, meta)
+            m.type == "video" -> {
+              VideoContent(m, meta)
+              if (m.text.isNotBlank()) TextWithMeta(remember(m.text, highlight) { linkify(m.text, highlight) }, meta = meta)
+            }
+            m.type == "poll" -> PollContent(m, onVote, meta)
             m.type == "image" -> {
               Box {
                 AsyncImage(
@@ -299,7 +310,7 @@ private fun VoiceContent(m: Message, meta: @Composable (Color) -> Unit) {
 fun linkify(text: String, highlight: String): AnnotatedString = buildAnnotatedString {
   var last = 0
   val linkStyle = TextLinkStyles(SpanStyle(color = Color(0xFF027EB5), textDecoration = TextDecoration.Underline))
-  fun plain(s: String) {
+  fun searchable(s: String) {
     if (highlight.isBlank()) { append(s); return }
     var i = 0
     val lower = s.lowercase()
@@ -312,6 +323,16 @@ fun linkify(text: String, highlight: String): AnnotatedString = buildAnnotatedSt
       i = j + q.length
     }
     append(s.substring(i))
+  }
+  // @mentions are shown in bold accent colour.
+  fun plain(s: String) {
+    var at = 0
+    for (mm in mentionRegex.findAll(s)) {
+      searchable(s.substring(at, mm.range.first))
+      withStyle(SpanStyle(color = Color(0xFF6D5EF0), fontWeight = FontWeight.SemiBold)) { append(mm.value) }
+      at = mm.range.last + 1
+    }
+    searchable(s.substring(at))
   }
   for (match in urlRegex.findAll(text)) {
     plain(text.substring(last, match.range.first))

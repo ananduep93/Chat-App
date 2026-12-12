@@ -11,6 +11,11 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -60,7 +65,7 @@ import com.chatapp.messenger.ui.theme.ChatTheme
 /** Something shared into the app from another app (text or an image). */
 data class SharedContent(val text: String?, val image: Uri?)
 
-class MainActivity : ComponentActivity() {
+class MainActivity : androidx.fragment.app.FragmentActivity() {
   companion object {
     const val EXTRA_CHAT_ID = "chatId"
   }
@@ -82,10 +87,24 @@ class MainActivity : ComponentActivity() {
       val accent by Prefs.accent.collectAsState()
       ChatTheme(theme, accent) {
         Surface(color = MaterialTheme.colorScheme.background) {
-          if (!configured) SetupNeededScreen() else AppNav()
+          if (!configured) SetupNeededScreen() else androidx.compose.foundation.layout.Box {
+            AppNav()
+            val locked by com.chatapp.messenger.security.AppLock.locked.collectAsState()
+            if (locked) LockScreen { com.chatapp.messenger.security.AppLock.unlock(this@MainActivity) }
+          }
         }
       }
     }
+  }
+
+  override fun onStart() {
+    super.onStart()
+    com.chatapp.messenger.security.AppLock.onForeground()
+  }
+
+  override fun onStop() {
+    super.onStop()
+    if (!isChangingConfigurations) com.chatapp.messenger.security.AppLock.onBackground()
   }
 
   override fun onNewIntent(intent: Intent) {
@@ -148,6 +167,8 @@ class MainActivity : ComponentActivity() {
       composable("contacts/{mode}") { ContactsScreen(nav, it.arguments?.getString("mode") ?: "chat") }
       composable("newgroup") { NewGroupScreen(nav) }
       composable("settings") { SettingsScreen(nav, onSignedOut = { relaunch() }) }
+      composable("starred") { com.chatapp.messenger.ui.chat.StarredScreen(nav) }
+      composable("starred/{id}") { com.chatapp.messenger.ui.chat.StarredScreen(nav, it.arguments?.getString("id")) }
       composable("settings/notifications") { com.chatapp.messenger.ui.settings.NotificationSettingsScreen(nav) }
       composable("status/new") { StatusComposerScreen(nav) }
       composable("status/{uid}") { StatusViewerScreen(nav, it.arguments?.getString("uid").orEmpty()) }
@@ -181,5 +202,26 @@ private fun SetupNeededScreen() {
         "Full steps are in the project's README.",
       style = MaterialTheme.typography.bodyLarge,
     )
+  }
+}
+
+@Composable
+private fun LockScreen(onUnlock: () -> Unit) {
+  LaunchedEffect(Unit) { onUnlock() }
+  androidx.compose.foundation.layout.Box(
+    Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
+      .pointerInput(Unit) { detectTapGestures { } },
+    contentAlignment = Alignment.Center,
+  ) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+      androidx.compose.material3.Icon(
+        androidx.compose.material.icons.Icons.Default.Lock, null,
+        tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(64.dp),
+      )
+      Spacer(Modifier.height(16.dp))
+      Text("Chat App is locked", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleLarge)
+      Spacer(Modifier.height(20.dp))
+      androidx.compose.material3.Button(onUnlock) { Text("Unlock") }
+    }
   }
 }

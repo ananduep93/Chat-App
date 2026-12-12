@@ -29,6 +29,7 @@ class ChatApplication : Application(), coil3.SingletonImageLoader.Factory {
     // Returns null (instead of crashing) when google-services.json was not added at build time.
     FirebaseApp.initializeApp(this)
     Prefs.init(this)
+    com.chatapp.messenger.security.AppLock.init(this)
     com.chatapp.messenger.data.Blobs.init(this)
     com.chatapp.messenger.push.NotifyPrefs.init(this)
     Notifications.createChannels(this)

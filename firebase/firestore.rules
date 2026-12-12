@@ -33,7 +33,7 @@ service cloud.firestore {
       // Things any member may change: last message, counters, receipts, typing, personal flags.
       function memberFields() {
         return changed().hasOnly(['lastMessage', 'updatedAt', 'unread', 'delivered', 'read', 'typing',
-                                  'mutedBy', 'pinnedBy', 'archivedBy', 'clearedAt']);
+                                  'mutedBy', 'pinnedBy', 'archivedBy', 'clearedAt', 'disappearAfter']);
       }
       function adminChange() {
         return resource.data.type == 'group' && isAdmin()
@@ -74,6 +74,18 @@ service cloud.firestore {
             && request.resource.data.get('reactions', {}).diff(resource.data.get('reactions', {})).affectedKeys().hasOnly([me()]);
         }
 
+        // Only my own key may change in a map like votes, and only my own uid in a list like starredBy.
+        function myKeyOnly(field) {
+          return changed().hasOnly([field])
+            && request.resource.data.get(field, {}).diff(resource.data.get(field, {})).affectedKeys().hasOnly([me()]);
+        }
+        function myUidOnly(field) {
+          let after = request.resource.data.get(field, []).toSet();
+          let before = resource.data.get(field, []).toSet();
+          return changed().hasOnly([field])
+            && after.difference(before).union(before.difference(after)).hasOnly([me()].toSet());
+        }
+
         allow read: if signedIn() && member();
         allow create: if signedIn() && member() && request.resource.data.senderId == me()
           && request.resource.data.get('text', '').size() <= 4096;
@@ -81,6 +93,9 @@ service cloud.firestore {
           (resource.data.senderId == me()
             && changed().hasOnly(['deletedForEveryone', 'text', 'mediaUrl', 'fileName', 'reactions', 'edited', 'deletedFor']))
           || myReactionOnly()
+          || myKeyOnly('votes')
+          || myUidOnly('starredBy')
+          || myUidOnly('openedBy')
           || (changed().hasOnly(['deletedFor'])
               && request.resource.data.deletedFor.toSet().difference(resource.data.get('deletedFor', []).toSet()) == [me()].toSet())
         );
