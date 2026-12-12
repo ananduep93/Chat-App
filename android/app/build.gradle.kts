@@ -9,6 +9,22 @@ if (file("google-services.json").exists()) {
   apply(plugin = "com.google.gms.google-services")
 }
 
+// Address of the free push server that sends notifications when the app is closed (see /push-server).
+// Set it in android/gradle.properties (CHATAPP_PUSH_URL=https://…) or as an environment variable.
+// Left empty, the app works as before and simply sends no push requests.
+val pushUrl: String = (findProperty("CHATAPP_PUSH_URL") as String?)
+  ?: System.getenv("CHATAPP_PUSH_URL")
+  ?: ""
+
+// Optional TURN relay for calls (helps calls connect on mobile data). Comma-separated
+// addresses such as "turn:relay.example.com:3478,turns:relay.example.com:443", plus the
+// user name and password your TURN provider gives you. Left empty, calls use STUN only.
+fun setting(name: String): String =
+  ((findProperty(name) as String?) ?: System.getenv(name) ?: "").trim().replace("\"", "").replace("\\", "")
+val turnUrls = setting("CHATAPP_TURN_URLS")
+val turnUser = setting("CHATAPP_TURN_USER")
+val turnPass = setting("CHATAPP_TURN_PASS")
+
 android {
   namespace = "com.chatapp.messenger"
   compileSdk {
@@ -19,8 +35,12 @@ android {
     applicationId = "com.chatapp.messenger"
     minSdk = 26
     targetSdk = 37
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = 2
+    versionName = "1.1"
+    buildConfigField("String", "PUSH_URL", "\"${pushUrl.trim().replace("\"", "")}\"")
+    buildConfigField("String", "TURN_URLS", "\"$turnUrls\"")
+    buildConfigField("String", "TURN_USER", "\"$turnUser\"")
+    buildConfigField("String", "TURN_PASS", "\"$turnPass\"")
   }
 
   buildTypes {

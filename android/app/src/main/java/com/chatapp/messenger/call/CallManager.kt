@@ -55,14 +55,34 @@ object CallManager {
   private const val TAG = "CallManager"
 
   /**
-   * STUN finds each phone's public address. Calls between some mobile networks also need a TURN
-   * relay: add yours here (for example from metered.ca or a self-hosted coturn), see README.
+   * STUN finds each phone's public address, which is enough on most Wi-Fi. Calls between some
+   * mobile networks also need a TURN relay that passes the audio and video through: set
+   * CHATAPP_TURN_URLS / CHATAPP_TURN_USER / CHATAPP_TURN_PASS when building (see README).
    */
-  private val ICE_SERVERS = listOf(
-    PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer(),
-    PeerConnection.IceServer.builder("stun:stun1.l.google.com:19302").createIceServer(),
-    // PeerConnection.IceServer.builder("turn:YOUR_TURN_HOST:3478").setUsername("user").setPassword("pass").createIceServer(),
-  )
+  private val ICE_SERVERS: List<PeerConnection.IceServer> = buildList {
+    add(
+      PeerConnection.IceServer.builder(
+        listOf(
+          "stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302",
+          "stun:stun2.l.google.com:19302", "stun:stun.cloudflare.com:3478",
+        )
+      ).createIceServer()
+    )
+    val turn = com.chatapp.messenger.BuildConfig.TURN_URLS.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+    if (turn.isNotEmpty()) {
+      add(
+        PeerConnection.IceServer.builder(turn)
+          .setUsername(com.chatapp.messenger.BuildConfig.TURN_USER)
+          .setPassword(com.chatapp.messenger.BuildConfig.TURN_PASS)
+          .createIceServer()
+      )
+    }
+  }
+
+  // 640x480 is plenty on a phone screen, and older phones can encode it without stuttering.
+  private const val CAPTURE_W = 640
+  private const val CAPTURE_H = 480
+  private const val CAPTURE_FPS = 30
 
   enum class Phase { Idle, Incoming, Calling, Connecting, Connected, Ended }
 
@@ -100,6 +120,12 @@ object CallManager {
   private val listeners = mutableListOf<ListenerRegistration>()
   private val pendingRemoteCandidates = mutableListOf<IceCandidate>()
   private var remoteDescriptionSet = false
+  // The caller's own ICE candidates wait here until the call document has been written,
+  // because the database only accepts candidates for a call that already exists.
+  private val candidateLock = Any()
+  private val pendingLocalCandidates = mutableListOf<Map<String, Any?>>()
+  private var localCandidatesTarget: com.google.firebase.firestore.CollectionReference? = null
+  private var localCandidatesReady = false
   private var timeoutJob: Job? = null
   private var ringtone: Ringtone? = null
   private var ringback: ToneGenerator? = null
@@ -139,23 +165,34 @@ object CallManager {
     _state.value = UiState(callId = ref.id, peerUid = peerUid, video = video, outgoing = true, phase = Phase.Calling, speakerOn = video)
     scope.launch {
       try {
-        ref.set(
-          mapOf(
-            "callerId" to Repo.uid, "calleeId" to peerUid, "video" to video, "status" to "ringing",
-            "createdAt" to FieldValue.serverTimestamp(),
-          )
-        ).await()
         setupMedia(video)
         val peer = createPeerConnection(ref.id, outgoing = true)
         val offer = peer.createOfferAwait(constraints(video))
         peer.setLocalAwait(offer)
-        ref.update("offer", mapOf("type" to offer.type.canonicalForm(), "sdp" to offer.description)).await()
+        // One write with the offer in it, so the other phone can answer straight away
+        // instead of waiting for a second write.
+        val written = ref.set(
+          mapOf(
+            "callerId" to Repo.uid, "calleeId" to peerUid, "video" to video, "status" to "ringing",
+            "createdAt" to FieldValue.serverTimestamp(),
+            "offer" to mapOf("type" to offer.type.canonicalForm(), "sdp" to offer.description),
+          )
+        )
+        // Writes leave this phone in order, so the candidates now follow the call document.
+        flushLocalCandidates()
         listenCandidates(ref.id, "calleeCandidates")
+        written.await()
+        // Ring the other phone even if their app is closed (needs the push server).
+        com.chatapp.messenger.push.PushSender.call(ref.id)
         watchCallDoc(ref.id)
         startRingback()
         timeoutJob = scope.launch {
           delay(45_000)
-          if (_state.value.phase == Phase.Calling) { markStatus(ref.id, "missed"); end("No answer") }
+          if (_state.value.phase == Phase.Calling) {
+            markStatus(ref.id, "missed")
+            com.chatapp.messenger.push.PushSender.callEnded(ref.id)
+            end("No answer")
+          }
         }
       } catch (e: Exception) {
         Log.e(TAG, "outgoing failed", e)
@@ -223,7 +260,10 @@ object CallManager {
   fun hangUp() {
     val s = _state.value
     when (s.phase) {
-      Phase.Calling -> markStatus(s.callId, "cancelled")
+      Phase.Calling -> {
+        markStatus(s.callId, "cancelled")
+        com.chatapp.messenger.push.PushSender.callEnded(s.callId)
+      }
       Phase.Incoming -> markStatus(s.callId, "declined")
       Phase.Connecting, Phase.Connected -> markStatus(s.callId, "ended")
       else -> {}
@@ -244,7 +284,7 @@ object CallManager {
   fun toggleCamera() {
     val on = !_state.value.camOn
     localVideo?.setEnabled(on)
-    if (on) runCatching { capturer?.startCapture(1280, 720, 30) } else runCatching { capturer?.stopCapture() }
+    if (on) runCatching { capturer?.startCapture(CAPTURE_W, CAPTURE_H, CAPTURE_FPS) } else runCatching { capturer?.stopCapture() }
     _state.value = _state.value.copy(camOn = on)
   }
 
@@ -307,7 +347,7 @@ object CallManager {
         val helper = SurfaceTextureHelper.create("CaptureThread", ensureEgl().eglBaseContext)
         val src = f.createVideoSource(cap.isScreencast)
         cap.initialize(helper, app, src.capturerObserver)
-        cap.startCapture(1280, 720, 30)
+        cap.startCapture(CAPTURE_W, CAPTURE_H, CAPTURE_FPS)
         capturer = cap; textureHelper = helper; videoSource = src
         localVideo = f.createVideoTrack("video0", src).apply {
           setEnabled(true)
@@ -322,13 +362,28 @@ object CallManager {
     val config = PeerConnection.RTCConfiguration(ICE_SERVERS).apply {
       sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
       continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_CONTINUALLY
+      // Audio and video share one connection, and DTLS uses the faster ECDSA keys.
+      bundlePolicy = PeerConnection.BundlePolicy.MAXBUNDLE
+      rtcpMuxPolicy = PeerConnection.RtcpMuxPolicy.REQUIRE
+      keyType = PeerConnection.KeyType.ECDSA
+      tcpCandidatePolicy = PeerConnection.TcpCandidatePolicy.ENABLED
     }
     val myCandidates = Repo.calls().document(callId).collection(if (outgoing) "callerCandidates" else "calleeCandidates")
     remoteDescriptionSet = false
     pendingRemoteCandidates.clear()
+    synchronized(candidateLock) {
+      pendingLocalCandidates.clear()
+      localCandidatesTarget = myCandidates
+      // The person answering already has the call document, so their candidates can go now.
+      localCandidatesReady = !outgoing
+    }
     val observer = object : PeerConnection.Observer {
       override fun onIceCandidate(c: IceCandidate) {
-        myCandidates.add(mapOf("sdpMid" to c.sdpMid, "sdpMLineIndex" to c.sdpMLineIndex, "candidate" to c.sdp))
+        val data = mapOf("sdpMid" to c.sdpMid, "sdpMLineIndex" to c.sdpMLineIndex, "candidate" to c.sdp)
+        synchronized(candidateLock) {
+          if (localCandidatesTarget !== myCandidates) return
+          if (localCandidatesReady) myCandidates.add(data) else pendingLocalCandidates += data
+        }
       }
       override fun onIceConnectionChange(newState: PeerConnection.IceConnectionState) {
         scope.launch {
@@ -368,6 +423,15 @@ object CallManager {
     localVideo?.let { peer.addTrack(it, listOf("stream0")) }
     pc = peer
     return peer
+  }
+
+  private fun flushLocalCandidates() {
+    synchronized(candidateLock) {
+      localCandidatesReady = true
+      val target = localCandidatesTarget ?: return
+      pendingLocalCandidates.forEach { target.add(it) }
+      pendingLocalCandidates.clear()
+    }
   }
 
   private fun listenCandidates(callId: String, collection: String) {
@@ -445,6 +509,10 @@ object CallManager {
     capturer = null
     runCatching { textureHelper?.dispose() }
     textureHelper = null
+    synchronized(candidateLock) {
+      localCandidatesTarget = null
+      pendingLocalCandidates.clear()
+    }
     runCatching { pc?.close() }
     runCatching { pc?.dispose() }
     pc = null

@@ -35,6 +35,7 @@ object Session {
 
   fun start(scope: CoroutineScope, context: Context) {
     if (job?.isActive == true) return
+    paused = false
     val app = context.applicationContext
     job = appScope.launch {
       launch { Repo.userFlow(Repo.uid).collect { _me.value = it } }
@@ -84,9 +85,26 @@ object Session {
     }
   }
 
+  /**
+   * Stops listening to the database but keeps the last data, so the screens show it instantly
+   * when the app comes back. Used when the app goes to the background, so it no longer keeps a
+   * live connection (and the battery and data use that comes with it) after you leave it.
+   */
+  fun pause() {
+    if (job == null) return
+    job?.cancel()
+    job = null
+    paused = true
+  }
+
+  /** True after [pause]: the app was signed in and should reconnect when it comes back. */
+  var paused = false
+    private set
+
   fun stop() {
     job?.cancel()
     job = null
+    paused = false
     _me.value = null
     _chats.value = emptyList()
     _users.value = emptyMap()
@@ -113,4 +131,15 @@ object Prefs {
   fun wallpaper(context: Context): Long = context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getLong("wallpaper", 0L)
   fun setWallpaper(context: Context, color: Long) =
     context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putLong("wallpaper", color).apply()
+
+  /**
+   * "Stay connected in background": keeps a foreground service (with its permanent
+   * "Chat App is active" notification) so messages arrive without the push server.
+   * Off by default, because it keeps the app running all the time.
+   */
+  fun backgroundConnection(context: Context): Boolean =
+    context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getBoolean("backgroundConnection", false)
+
+  fun setBackgroundConnection(context: Context, on: Boolean) =
+    context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putBoolean("backgroundConnection", on).apply()
 }

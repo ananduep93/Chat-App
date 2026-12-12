@@ -134,6 +134,8 @@ import com.chatapp.messenger.data.VoiceRecorder
 import com.chatapp.messenger.data.previewOf
 import com.chatapp.messenger.push.Notifications
 import com.chatapp.messenger.ui.common.ChatAvatar
+import com.chatapp.messenger.ui.common.Delivery
+import com.chatapp.messenger.ui.common.deliveryOf
 import com.chatapp.messenger.ui.common.chatTitle
 import com.chatapp.messenger.ui.common.dayLabel
 import com.chatapp.messenger.ui.common.formatDuration
@@ -142,7 +144,10 @@ import com.chatapp.messenger.ui.common.sameDay
 import com.chatapp.messenger.ui.home.rememberTypers
 import com.chatapp.messenger.ui.theme.Brand
 import com.chatapp.messenger.ui.theme.LocalChatColors
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -158,7 +163,7 @@ private sealed interface Row_ {
   data class Msg(val m: Message, val first: Boolean) : Row_
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalCoroutinesApi::class)
 @Composable
 fun ChatScreen(nav: NavController, chatId: String) {
   val context = LocalContext.current
@@ -170,8 +175,11 @@ fun ChatScreen(nav: NavController, chatId: String) {
   val chat by remember(chatId) { Repo.chatFlow(chatId) }.collectAsState(Session.chats.value.firstOrNull { it.id == chatId })
   val users by Session.users.collectAsState()
   val meUser by Session.me.collectAsState()
-  var limit by remember { mutableLongStateOf(60L) }
-  val messages by remember(chatId, limit) { Repo.messagesFlow(chatId, limit) }.collectAsState(emptyList())
+  // How many recent messages to load; grows by 60 when you scroll up. One listener that switches
+  // to the bigger query, so the list no longer goes blank and jumps while older messages load.
+  val limitFlow = remember(chatId) { MutableStateFlow(60L) }
+  val limit by limitFlow.collectAsState()
+  val messages by remember(chatId) { limitFlow.flatMapLatest { Repo.messagesFlow(chatId, it) } }.collectAsState(emptyList())
 
   var text by remember { mutableStateOf("") }
   var replyTo by remember { mutableStateOf<Message?>(null) }
@@ -237,8 +245,10 @@ fun ChatScreen(nav: NavController, chatId: String) {
   val clearedAt = c.clearedAt[Repo.uid] ?: 0
 
   // ----- rows (newest first, because the list is reversed) -----
-  val visible = messages.filter { it.createdAt > clearedAt && Repo.uid !in it.deletedFor }
-    .filter { search.isBlank() || (!it.deletedForEveryone && it.text.contains(search, ignoreCase = true)) }
+  val visible = remember(messages, clearedAt, search) {
+    messages.filter { it.createdAt > clearedAt && Repo.uid !in it.deletedFor }
+      .filter { search.isBlank() || (!it.deletedForEveryone && it.text.contains(search, ignoreCase = true)) }
+  }
   val rows = remember(visible) {
     val out = mutableListOf<Row_>()
     var prev: Message? = null
@@ -253,7 +263,7 @@ fun ChatScreen(nav: NavController, chatId: String) {
   // Load older messages when scrolled to the top.
   LaunchedEffect(listState, rows.size) {
     snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }.collect { idx ->
-      if (idx >= rows.size - 4 && messages.size >= limit) limit += 60
+      if (idx >= rows.size - 4 && messages.size >= limit) limitFlow.value = limit + 60
     }
   }
   // Jump to the newest message when I send one.
@@ -375,7 +385,13 @@ fun ChatScreen(nav: NavController, chatId: String) {
               is Row_.Msg -> if (r.m.type == "system") {
                 SystemMessage(r.m.text, if (r.m.senderId.isBlank()) "" else ContactBook.displayName(users[r.m.senderId]))
               } else MessageBubble(
-                m = r.m, chat = c, users = users, first = r.first, highlight = search,
+                // Only the values this bubble shows are passed in, so a bubble is redrawn only when
+                // they change, not every time someone types or a contact's online status updates.
+                m = r.m, isGroup = c.isGroup,
+                senderName = if (c.isGroup) ContactBook.displayName(users[r.m.senderId]) else "",
+                replySenderName = r.m.replyTo?.let { ContactBook.displayName(users[it.senderId]) }.orEmpty(),
+                delivery = if (r.m.senderId == Repo.uid) deliveryOf(c, r.m.createdAt, r.m.pending) else Delivery.Read,
+                first = r.first, highlight = search,
                 selected = actionFor?.id == r.m.id,
                 onLongPress = { actionFor = r.m },
                 onDoubleTap = { if (!r.m.deletedForEveryone) Repo.react(chatId, r.m, "❤️") },

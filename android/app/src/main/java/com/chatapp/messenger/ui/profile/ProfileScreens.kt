@@ -358,6 +358,24 @@ fun SettingsScreen(nav: NavController, onSignedOut: () -> Unit) {
       }
       item { SectionLabel("Notifications") }
       item {
+        var stayConnected by remember { mutableStateOf(com.chatapp.messenger.data.Prefs.backgroundConnection(context)) }
+        ListItem(
+          headlineContent = { Text("Stay connected in background") },
+          supportingContent = {
+            Text(
+              if (com.chatapp.messenger.push.PushSender.enabled) "Usually not needed: messages arrive as push notifications. Turn on only if notifications are late. Keeps the app running with a permanent notification."
+              else "Keeps the app running with a permanent notification so messages arrive when it's closed. Off: the app stops when you leave it."
+            )
+          },
+          leadingContent = { Icon(Icons.Default.Notifications, null) },
+          trailingContent = {
+            Switch(stayConnected, { on ->
+              stayConnected = on
+              com.chatapp.messenger.data.Prefs.setBackgroundConnection(context, on)
+              if (on) com.chatapp.messenger.push.SyncService.start(context) else com.chatapp.messenger.push.SyncService.stop(context)
+            })
+          },
+        )
         ListItem(
           headlineContent = { Text("Notification sounds") },
           supportingContent = { Text("Message and call tones, vibration") },
@@ -391,7 +409,7 @@ fun SettingsScreen(nav: NavController, onSignedOut: () -> Unit) {
         )
         DangerItem(Icons.AutoMirrored.Filled.Logout, "Log out") { logoutDialog = true }
         Text(
-          "Chat App 1.0", color = LocalChatColors.current.muted, fontSize = 12.sp,
+          "Chat App " + com.chatapp.messenger.BuildConfig.VERSION_NAME, color = LocalChatColors.current.muted, fontSize = 12.sp,
           modifier = Modifier.fillMaxWidth().padding(24.dp),
         )
       }
