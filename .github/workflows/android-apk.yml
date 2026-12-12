@@ -9,6 +9,8 @@
 #                          so the APK has the same SHA-1 that is already saved in Firebase.
 # Variable (optional, Settings -> Secrets and variables -> Actions -> Variables):
 #   CHATAPP_PUSH_URL       address of the push server, e.g. https://your-app.vercel.app/api/notify
+#   CHATAPP_TURN_URLS      TURN relay addresses for calls, comma separated (optional)
+# Secrets (optional): CHATAPP_TURN_USER, CHATAPP_TURN_PASS  user name and password for that relay
 name: Build Android APK
 
 on:
@@ -67,6 +69,9 @@ jobs:
       - name: Build debug APK
         env:
           CHATAPP_PUSH_URL: ${{ vars.CHATAPP_PUSH_URL }}
+          CHATAPP_TURN_URLS: ${{ vars.CHATAPP_TURN_URLS }}
+          CHATAPP_TURN_USER: ${{ secrets.CHATAPP_TURN_USER }}
+          CHATAPP_TURN_PASS: ${{ secrets.CHATAPP_TURN_PASS }}
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug --stacktrace
