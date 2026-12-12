@@ -72,6 +72,11 @@ dependencies {
   implementation(libs.firebase.messaging)
   implementation(libs.kotlinx.coroutines.play.services)
 
+  // Google sign-in: Android's account picker (Credential Manager) + the Google ID token type.
+  implementation(libs.androidx.credentials)
+  implementation(libs.androidx.credentials.play.services)
+  implementation(libs.googleid)
+
   implementation(libs.coil.compose)
   implementation(libs.coil.network)
   implementation(libs.stream.webrtc)

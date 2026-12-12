@@ -10,11 +10,18 @@ service cloud.firestore {
 
     // ---------- users ----------
     // Profiles are readable by signed-in users (needed to find contacts by phone number).
-    // The phone number must match the one verified by SMS, so nobody can claim someone else's number.
+    // Accounts signed in by SMS: the phone number must match the verified one.
+    // Accounts signed in with Google have no verified number, so they type it in. It must be
+    // empty or look like an international number (+ then 7 to 15 digits). It is not verified.
+    function phoneOk() {
+      let p = request.resource.data.get('phone', '');
+      let verified = request.auth.token.get('phone_number', '');
+      return (verified != '' && p == verified)
+        || (verified == '' && (p == '' || p == null || (p is string && p.matches('[+][1-9][0-9]{6,14}'))));
+    }
     match /users/{uid} {
       allow read: if signedIn();
-      allow create, update: if signedIn() && me() == uid
-        && request.resource.data.get('phone', '') == request.auth.token.phone_number;
+      allow create, update: if signedIn() && me() == uid && phoneOk();
       allow delete: if false;
     }
 

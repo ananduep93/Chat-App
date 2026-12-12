@@ -8,7 +8,7 @@ A WhatsApp-style messenger.
 
 ## Features (Android app)
 
-- Sign in with your **phone number + SMS code**
+- Sign in with your **Google account** (free; SMS login needs the paid Blaze plan), then add your phone number so friends find you
 - Your **phone contacts** who use the app appear automatically (names come from your address book); invite the rest by SMS
 - **1-to-1 and group chats** (group admins, add/remove members, group photo, name and description, exit group)
 - **Ticks**: 🕓 sending, ✓ sent, ✓✓ delivered, blue ✓✓ read (read receipts can be turned off)
@@ -27,7 +27,7 @@ A WhatsApp-style messenger.
 
 | Need | How it's done (free Spark plan) |
 | --- | --- |
-| Phone number login (SMS code) | Firebase Authentication |
+| Google sign-in | Firebase Authentication |
 | Save every message, chat, status, call | Cloud Firestore (database) |
 | Photos, voice notes, documents | Also Firestore: each file is split into pieces of up to 700 KB (`blobs` collection) |
 | Notifications | A background service in the app keeps a live database connection (shows a quiet "Chat App is active" notification) |
@@ -58,9 +58,11 @@ SHA256: 78:1F:A9:DD:44:77:38:03:3C:CF:B9:4F:7C:98:21:03:F6:F9:6C:2C:9D:D1:07:26:
 
 In the Firebase console:
 
-- **Authentication** → Get started → Sign-in method → enable **Phone**.
-  For testing without real SMS, add test numbers under *Phone numbers for testing* (e.g. `+1 650-555-1234` with code `123456`).
-- **Authentication → Settings → SMS region policy**: allow the countries your users are in (for example India).
+- **Authentication** → Get started → Sign-in method → enable **Google** (pick a support email and save).
+  Then download `google-services.json` again (Project settings → Your apps) and replace the one in `android/app/`.
+  Google sign-in only works if the app's **SHA-1 and SHA-256** fingerprints are added in Project settings.
+- Phone (SMS) sign-in is no longer used: Firebase only sends real SMS on the paid Blaze plan.
+  The phone number users type in their profile is not verified; it is only used so friends find each other.
 - **Firestore Database** → Create database (production mode, pick a region near your users).
 
 ### 3. Deploy the rules and functions
@@ -93,6 +95,7 @@ You can also open the `android` folder in Android Studio and press Run.
 
 - **Calls across different networks**: calls connect directly between phones using free STUN servers. Some mobile networks block direct connections; for those, add a TURN server in `android/app/src/main/java/com/chatapp/messenger/call/CallManager.kt` (`ICE_SERVERS`), for example from metered.ca or a self-hosted coturn.
 - Group calls are not supported (1-to-1 only).
+- Because phone numbers are typed in and not verified, someone could enter a number that isn't theirs. Only share the app with people you trust.
 - Messages are protected by Firebase security rules and HTTPS, but they are **not end-to-end encrypted** like WhatsApp: whoever owns the Firebase project can read the database.
 - The app only shows you status updates from your contacts, but the database rules allow any signed-in user to read status updates.
 

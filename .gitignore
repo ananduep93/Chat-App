@@ -1,4 +1,5 @@
 node_modules/
-data/
+# Only the top-level data folder (web demo), not the Android app's data package.
+/data/
 .env
 *.log
