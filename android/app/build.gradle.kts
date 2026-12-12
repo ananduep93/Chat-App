@@ -35,8 +35,10 @@ android {
     applicationId = "com.chatapp.messenger"
     minSdk = 26
     targetSdk = 37
-    versionCode = 2
-    versionName = "1.1"
+    // A release build sets these from its tag (v1.2.3 -> name 1.2.3, code 10203), so each
+    // release has a higher code than the last and installs as an update.
+    versionCode = (System.getenv("APP_VERSION_CODE") ?: "2").toInt()
+    versionName = System.getenv("APP_VERSION_NAME") ?: "1.1"
     buildConfigField("String", "PUSH_URL", "\"${pushUrl.trim().replace("\"", "")}\"")
     buildConfigField("String", "TURN_URLS", "\"$turnUrls\"")
     buildConfigField("String", "TURN_USER", "\"$turnUser\"")

@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.Wallpaper
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material3.AlertDialog
@@ -436,6 +437,17 @@ fun SettingsScreen(nav: NavController, onSignedOut: () -> Unit) {
           headlineContent = { Text("Security") },
           supportingContent = { Text("Messages are stored in your Firebase project and protected by its security rules") },
           leadingContent = { Icon(Icons.Default.Lock, null) },
+        )
+        ListItem(
+          headlineContent = { Text("Check for updates") },
+          supportingContent = { Text("You have version " + com.chatapp.messenger.BuildConfig.VERSION_NAME) },
+          leadingContent = { Icon(Icons.Default.SystemUpdate, null) },
+          modifier = Modifier.clickable {
+            scope.launch {
+              if (!com.chatapp.messenger.update.Updater.check(force = true))
+                android.widget.Toast.makeText(context, "You have the latest version", android.widget.Toast.LENGTH_SHORT).show()
+            }
+          },
         )
         DangerItem(Icons.AutoMirrored.Filled.Logout, "Log out") { logoutDialog = true }
         Text(

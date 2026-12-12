@@ -89,6 +89,7 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
         Surface(color = MaterialTheme.colorScheme.background) {
           if (!configured) SetupNeededScreen() else androidx.compose.foundation.layout.Box {
             AppNav()
+            com.chatapp.messenger.update.UpdatePrompt()
             val locked by com.chatapp.messenger.security.AppLock.locked.collectAsState()
             if (locked) LockScreen { com.chatapp.messenger.security.AppLock.unlock(this@MainActivity) }
           }
