@@ -296,6 +296,13 @@ fun SettingsScreen(nav: NavController, onSignedOut: () -> Unit) {
   var editProfile by remember { mutableStateOf(false) }
   var themeDialog by remember { mutableStateOf(false) }
   var wallpaperDialog by remember { mutableStateOf(false) }
+  val pickWallpaper = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+    if (uri != null) scope.launch {
+      runCatching { Prefs.setWallpaperImage(context, uri) }
+        .onSuccess { android.widget.Toast.makeText(context, "Wallpaper set", android.widget.Toast.LENGTH_SHORT).show() }
+        .onFailure { android.widget.Toast.makeText(context, "Couldn't use that photo", android.widget.Toast.LENGTH_SHORT).show() }
+    }
+  }
   var logoutDialog by remember { mutableStateOf(false) }
   var blockedDialog by remember { mutableStateOf(false) }
   val pickPhoto = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -483,6 +490,7 @@ fun SettingsScreen(nav: NavController, onSignedOut: () -> Unit) {
     onDismissRequest = { wallpaperDialog = false },
     title = { Text("Chat wallpaper") },
     text = {
+      Column {
       Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         WALLPAPERS.forEach { color ->
           Box(
@@ -492,6 +500,12 @@ fun SettingsScreen(nav: NavController, onSignedOut: () -> Unit) {
               .clickable { Prefs.setWallpaper(context, color); wallpaperDialog = false },
           )
         }
+      }
+      Spacer(Modifier.height(12.dp))
+      TextButton({
+        wallpaperDialog = false
+        pickWallpaper.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+      }) { Icon(Icons.Default.Wallpaper, null); Spacer(Modifier.width(8.dp)); Text("Choose a photo") }
       }
     },
     confirmButton = { TextButton({ wallpaperDialog = false }) { Text("Done") } },

@@ -136,9 +136,22 @@ object Prefs {
     context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putString("accent", key).apply()
   }
 
+  /** A photo picked as the chat wallpaper, or null. */
+  fun wallpaperImage(context: Context): java.io.File? {
+    val f = java.io.File(context.filesDir, "wallpaper.jpg")
+    val on = context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getBoolean("wallpaperImage", false)
+    return if (on && f.exists()) f else null
+  }
+
+  suspend fun setWallpaperImage(context: Context, uri: android.net.Uri) {
+    val bytes = Media.compressImage(context, uri, 1600)
+    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { java.io.File(context.filesDir, "wallpaper.jpg").writeBytes(bytes) }
+    context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putBoolean("wallpaperImage", true).apply()
+  }
+
   fun wallpaper(context: Context): Long = context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getLong("wallpaper", 0L)
   fun setWallpaper(context: Context, color: Long) =
-    context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putLong("wallpaper", color).apply()
+    context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putLong("wallpaper", color).putBoolean("wallpaperImage", false).apply()
 
   /**
    * "Stay connected in background": keeps a foreground service (with its permanent

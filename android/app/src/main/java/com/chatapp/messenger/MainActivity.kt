@@ -167,6 +167,9 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
       composable("contacts/{mode}") { ContactsScreen(nav, it.arguments?.getString("mode") ?: "chat") }
       composable("newgroup") { NewGroupScreen(nav) }
       composable("settings") { SettingsScreen(nav, onSignedOut = { relaunch() }) }
+      composable("broadcasts") { com.chatapp.messenger.ui.chat.BroadcastListsScreen(nav) }
+      composable("broadcastnew") { com.chatapp.messenger.ui.chat.NewBroadcastScreen(nav) }
+      composable("broadcast/{id}") { com.chatapp.messenger.ui.chat.BroadcastSendScreen(nav, it.arguments?.getString("id").orEmpty()) }
       composable("starred") { com.chatapp.messenger.ui.chat.StarredScreen(nav) }
       composable("starred/{id}") { com.chatapp.messenger.ui.chat.StarredScreen(nav, it.arguments?.getString("id")) }
       composable("settings/notifications") { com.chatapp.messenger.ui.settings.NotificationSettingsScreen(nav) }

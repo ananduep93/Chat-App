@@ -208,6 +208,7 @@ fun ChatScreen(nav: NavController, chatId: String) {
   val recorder = remember { VoiceRecorder(context) }
   val listState = rememberLazyListState()
   val wallpaper = remember { Prefs.wallpaper(context) }
+  val wallpaperImage = remember { Prefs.wallpaperImage(context) }
 
   // ----- lifecycle: open chat, read receipts, typing -----
   val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
@@ -409,6 +410,10 @@ fun ChatScreen(nav: NavController, chatId: String) {
     ) {
       if (uploads > 0) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Brand)
       Box(Modifier.weight(1f)) {
+        if (wallpaperImage != null) AsyncImage(
+          model = wallpaperImage, contentDescription = null, contentScale = ContentScale.Crop,
+          modifier = Modifier.fillMaxSize(),
+        )
         LazyColumn(state = listState, reverseLayout = true, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 8.dp)) {
           items(rows, key = { r -> when (r) { is Row_.Day -> r.key; is Row_.Msg -> r.m.id } }) { r ->
             Box(Modifier.animateItem()) { when (r) {
