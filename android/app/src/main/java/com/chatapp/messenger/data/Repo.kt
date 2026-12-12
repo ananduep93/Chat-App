@@ -1,0 +1,463 @@
+package com.chatapp.messenger.data
+
+import android.content.Context
+import android.net.Uri
+import android.util.Log
+import com.google.firebase.FirebaseApp
+import com.google.firebase.Timestamp
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.DocumentReference
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldPath
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.MetadataChanges
+import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.QuerySnapshot
+import com.google.firebase.firestore.SetOptions
+import com.google.firebase.messaging.FirebaseMessaging
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.tasks.await
+import java.util.Date
+import java.util.UUID
+
+/**
+ * Everything that talks to Firebase. Every message, chat, status and call is stored in Firestore;
+ * photos, voice notes and documents are stored in Firestore too (see Blobs), so the free plan is enough. Firestore keeps an offline cache, so
+ * messages sent without a connection are queued and delivered later.
+ */
+object Repo {
+  private const val TAG = "Repo"
+
+  fun isConfigured(context: Context): Boolean = FirebaseApp.getApps(context).isNotEmpty()
+
+  val auth: FirebaseAuth get() = FirebaseAuth.getInstance()
+  val db: FirebaseFirestore get() = FirebaseFirestore.getInstance()
+  val uid: String get() = auth.currentUser?.uid.orEmpty()
+
+  /** The chat currently on screen; notifications for it are skipped. */
+  @Volatile var openChatId: String? = null
+
+  private fun users() = db.collection("users")
+  private fun chats() = db.collection("chats")
+  fun chatRef(id: String) = chats().document(id)
+  private fun messages(chatId: String) = chatRef(chatId).collection("messages")
+  fun calls() = db.collection("calls")
+  private fun statuses() = db.collection("statuses")
+
+  // ---------- listeners as flows ----------
+
+  private fun <T> Query.asFlow(map: (QuerySnapshot) -> T): Flow<T> = callbackFlow {
+    val reg = addSnapshotListener(MetadataChanges.INCLUDE) { snap, err ->
+      if (err != null) Log.w(TAG, "query failed", err)
+      if (snap != null) trySend(map(snap))
+    }
+    awaitClose { reg.remove() }
+  }
+
+  private fun <T> DocumentReference.asFlow(map: (DocumentSnapshot) -> T?): Flow<T?> = callbackFlow {
+    val reg = addSnapshotListener(MetadataChanges.INCLUDE) { snap, err ->
+      if (err != null) Log.w(TAG, "doc failed", err)
+      if (snap != null) trySend(if (snap.exists()) map(snap) else null)
+    }
+    awaitClose { reg.remove() }
+  }
+
+  // ---------- users ----------
+
+  fun userFlow(uid: String): Flow<User?> = users().document(uid).asFlow { it.toUser() }
+
+  fun usersFlow(uids: Collection<String>): Flow<Map<String, User>> {
+    val ids = uids.filter { it.isNotBlank() }.distinct().sorted()
+    if (ids.isEmpty()) return flowOf(emptyMap())
+    val flows = ids.chunked(30).map { chunk ->
+      users().whereIn(FieldPath.documentId(), chunk).asFlow { s -> s.documents.associate { it.id to it.toUser() } }
+    }
+    return combine(flows) { parts -> parts.fold(emptyMap<String, User>()) { acc, m -> acc + m } }
+  }
+
+  suspend fun getUser(uid: String): User? =
+    runCatching { users().document(uid).get().await().takeIf { it.exists() }?.toUser() }.getOrNull()
+
+  suspend fun findUsersByPhones(phones: Collection<String>): List<User> {
+    val out = mutableListOf<User>()
+    for (chunk in phones.distinct().chunked(30)) {
+      val snap = runCatching { users().whereIn("phone", chunk).get().await() }.getOrNull() ?: continue
+      out += snap.documents.map { it.toUser() }
+    }
+    return out.filter { it.uid != uid }
+  }
+
+  suspend fun saveProfile(name: String, about: String?, photo: Uri?, context: Context) {
+    val me = auth.currentUser ?: return
+    val data = mutableMapOf<String, Any>(
+      "name" to name.trim().take(40),
+      "online" to true,
+      "lastSeen" to FieldValue.serverTimestamp(),
+    )
+    // Only SMS sign-ins have a verified number. Google accounts have none, and their
+    // typed-in number is already stored, so leave the phone field alone for them.
+    val verifiedPhone = me.phoneNumber
+    if (!verifiedPhone.isNullOrBlank()) data["phone"] = verifiedPhone
+    if (about != null) data["about"] = about.trim().take(140)
+    if (photo != null) {
+      val bytes = Media.compressImage(context, photo, 640)
+      data["photoUrl"] = uploadBytes("profiles/${me.uid}/${UUID.randomUUID()}.jpg", bytes, "image/jpeg")
+    }
+    val ref = users().document(me.uid)
+    val existing = runCatching { ref.get().await() }.getOrNull()
+    if (existing == null || !existing.exists()) {
+      data["createdAt"] = FieldValue.serverTimestamp()
+      if (about == null) data["about"] = "Hey there! I am using Chat App."
+    }
+    ref.set(data, SetOptions.merge()).await()
+  }
+
+  suspend fun hasProfile(): Boolean =
+    try {
+      users().document(uid).get().await().getString("name").isNullOrBlank().not()
+    } catch (e: com.google.firebase.firestore.FirebaseFirestoreException) {
+      // Offline: assume the profile exists so the user can still read cached chats.
+      e.code == com.google.firebase.firestore.FirebaseFirestoreException.Code.UNAVAILABLE
+    }
+
+  fun updateMe(fields: Map<String, Any>) {
+    if (uid.isEmpty()) return
+    users().document(uid).set(fields, SetOptions.merge())
+  }
+
+  fun setOnline(online: Boolean) {
+    if (uid.isEmpty()) return
+    users().document(uid).set(
+      mapOf("online" to online, "lastSeen" to FieldValue.serverTimestamp()), SetOptions.merge()
+    )
+  }
+
+  fun refreshPushToken() {
+    if (uid.isEmpty()) return
+    FirebaseMessaging.getInstance().token.addOnSuccessListener { saveToken(it) }
+  }
+
+  fun saveToken(token: String) {
+    if (uid.isEmpty()) return
+    users().document(uid).set(mapOf("fcmTokens" to FieldValue.arrayUnion(token)), SetOptions.merge())
+  }
+
+  suspend fun signOut() {
+    runCatching {
+      val token = FirebaseMessaging.getInstance().token.await()
+      users().document(uid).update(mapOf("fcmTokens" to FieldValue.arrayRemove(token), "online" to false)).await()
+    }
+    auth.signOut()
+  }
+
+  fun setBlocked(otherUid: String, blocked: Boolean) =
+    updateMe(mapOf("blocked" to if (blocked) FieldValue.arrayUnion(otherUid) else FieldValue.arrayRemove(otherUid)))
+
+  // ---------- chats ----------
+
+  fun chatsFlow(): Flow<List<Chat>> =
+    chats().whereArrayContains("members", uid).asFlow { s -> s.documents.map { it.toChat() } }
+
+  fun chatFlow(chatId: String): Flow<Chat?> = chatRef(chatId).asFlow { it.toChat() }
+
+  fun directChatId(a: String, b: String) = listOf(a, b).sorted().joinToString("_")
+
+  suspend fun openDirectChat(otherUid: String): String {
+    val id = directChatId(uid, otherUid)
+    val ref = chatRef(id)
+    val snap = runCatching { ref.get().await() }.getOrNull()
+    if (snap == null || !snap.exists()) {
+      ref.set(
+        mapOf(
+          "type" to "direct",
+          "members" to listOf(uid, otherUid).sorted(),
+          "createdBy" to uid,
+          "createdAt" to FieldValue.serverTimestamp(),
+          "updatedAt" to FieldValue.serverTimestamp(),
+        ),
+        SetOptions.merge(),
+      )
+    }
+    return id
+  }
+
+  suspend fun createGroup(context: Context, name: String, memberUids: List<String>, photo: Uri?): String {
+    val ref = chats().document()
+    val photoUrl = photo?.let { uploadBytes("groups/${ref.id}/${UUID.randomUUID()}.jpg", Media.compressImage(context, it, 640), "image/jpeg") }
+    val members = (memberUids + uid).distinct()
+    ref.set(
+      mapOf(
+        "type" to "group",
+        "name" to name.trim().take(60),
+        "description" to "",
+        "photoUrl" to (photoUrl ?: ""),
+        "members" to members,
+        "admins" to listOf(uid),
+        "createdBy" to uid,
+        "createdAt" to FieldValue.serverTimestamp(),
+        "updatedAt" to FieldValue.serverTimestamp(),
+      )
+    ).await()
+    sendSystem(ref.id, "created group \"${name.trim()}\"")
+    return ref.id
+  }
+
+  fun updateGroup(chatId: String, fields: Map<String, Any>) { chatRef(chatId).update(fields) }
+
+  suspend fun setGroupPhoto(context: Context, chatId: String, photo: Uri) {
+    val url = uploadBytes("groups/$chatId/${UUID.randomUUID()}.jpg", Media.compressImage(context, photo, 640), "image/jpeg")
+    chatRef(chatId).update("photoUrl", url)
+  }
+
+  fun addMembers(chat: Chat, uids: List<String>, names: String) {
+    chatRef(chat.id).update("members", FieldValue.arrayUnion(*uids.toTypedArray()))
+    sendSystem(chat.id, "added $names")
+  }
+
+  fun removeMember(chat: Chat, memberUid: String, name: String) {
+    chatRef(chat.id).update(
+      mapOf("members" to FieldValue.arrayRemove(memberUid), "admins" to FieldValue.arrayRemove(memberUid))
+    )
+    sendSystem(chat.id, "removed $name")
+  }
+
+  fun setAdmin(chat: Chat, memberUid: String, admin: Boolean) {
+    chatRef(chat.id).update("admins", if (admin) FieldValue.arrayUnion(memberUid) else FieldValue.arrayRemove(memberUid))
+  }
+
+  fun leaveGroup(chat: Chat) {
+    sendSystem(chat.id, "left")
+    val fields = mutableMapOf<String, Any>(
+      "members" to FieldValue.arrayRemove(uid),
+      "admins" to FieldValue.arrayRemove(uid),
+    )
+    // Keep the group manageable: if the last admin leaves, the next member becomes admin.
+    if (chat.admins == listOf(uid)) chat.members.firstOrNull { it != uid }?.let { fields["admins"] = listOf(it) }
+    chatRef(chat.id).update(fields)
+  }
+
+  private fun toggleIn(chatId: String, field: String, on: Boolean) =
+    chatRef(chatId).update(field, if (on) FieldValue.arrayUnion(uid) else FieldValue.arrayRemove(uid))
+
+  fun setMuted(chatId: String, on: Boolean) = toggleIn(chatId, "mutedBy", on)
+  fun setPinned(chatId: String, on: Boolean) = toggleIn(chatId, "pinnedBy", on)
+  fun setArchived(chatId: String, on: Boolean) = toggleIn(chatId, "archivedBy", on)
+
+  fun clearChat(chatId: String) {
+    chatRef(chatId).update(mapOf("clearedAt.$uid" to FieldValue.serverTimestamp(), "unread.$uid" to 0))
+  }
+
+  fun markRead(chatId: String, sendReceipts: Boolean) {
+    if (uid.isEmpty()) return
+    val f = mutableMapOf<String, Any>("unread.$uid" to 0, "delivered.$uid" to FieldValue.serverTimestamp())
+    if (sendReceipts) f["read.$uid"] = FieldValue.serverTimestamp()
+    chatRef(chatId).update(f).addOnFailureListener { Log.w(TAG, "markRead", it) }
+  }
+
+  fun markDelivered(chatId: String) {
+    if (uid.isEmpty()) return
+    chatRef(chatId).update("delivered.$uid", FieldValue.serverTimestamp())
+  }
+
+  fun setTyping(chatId: String, typing: Boolean) {
+    if (uid.isEmpty()) return
+    chatRef(chatId).update("typing.$uid", if (typing) System.currentTimeMillis() else 0L)
+  }
+
+  // ---------- messages ----------
+
+  fun messagesFlow(chatId: String, limit: Long): Flow<List<Message>> =
+    messages(chatId).orderBy("createdAt").limitToLast(limit).asFlow { s -> s.documents.map { it.toMessage(chatId) } }
+
+  /**
+   * Saves a message and updates the chat's last message and unread counters in one batch.
+   * Not awaited: with no connection Firestore queues the write and sends it later.
+   */
+  fun sendMessage(chat: Chat, fields: Map<String, Any?>, previewText: String) {
+    val ref = messages(chat.id).document()
+    val type = fields["type"] as? String ?: "text"
+    val data = HashMap<String, Any?>(fields).apply {
+      put("senderId", uid)
+      put("createdAt", FieldValue.serverTimestamp())
+      put("clientTs", System.currentTimeMillis())
+    }
+    val chatUpdate = hashMapOf<String, Any>(
+      "lastMessage" to mapOf(
+        "text" to previewText.take(200), "type" to type, "senderId" to uid,
+        "ts" to FieldValue.serverTimestamp(), "messageId" to ref.id,
+      ),
+      "updatedAt" to FieldValue.serverTimestamp(),
+      "typing.$uid" to 0L,
+      // Un-archive the chat for everyone when a new message arrives.
+      "archivedBy" to FieldValue.arrayRemove(*chat.members.filter { it != uid }.toTypedArray().ifEmpty { arrayOf("-") }),
+    )
+    chat.members.filter { it != uid }.forEach { chatUpdate["unread.$it"] = FieldValue.increment(1) }
+    db.batch().set(ref, data).update(chatRef(chat.id), chatUpdate).commit()
+      .addOnFailureListener { Log.e(TAG, "send failed", it) }
+  }
+
+  fun sendText(chat: Chat, text: String, reply: Message?, forwarded: Boolean = false) {
+    sendMessage(chat, mapOf("type" to "text", "text" to text, "replyTo" to reply?.toReplyMap(), "forwarded" to forwarded), text)
+  }
+
+  fun sendSystem(chatId: String, text: String) {
+    val ref = messages(chatId).document()
+    ref.set(
+      mapOf(
+        "type" to "system", "text" to text, "senderId" to uid,
+        "createdAt" to FieldValue.serverTimestamp(), "clientTs" to System.currentTimeMillis(),
+      )
+    )
+  }
+
+  suspend fun sendImage(context: Context, chat: Chat, uri: Uri, caption: String, reply: Message?) {
+    val bytes = Media.compressImage(context, uri, 1280)
+    val url = uploadBytes("chats/${chat.id}/${UUID.randomUUID()}.jpg", bytes, "image/jpeg")
+    sendMessage(chat, mapOf("type" to "image", "text" to caption, "mediaUrl" to url, "replyTo" to reply?.toReplyMap()), previewOf("image", caption))
+  }
+
+  suspend fun sendDocument(context: Context, chat: Chat, uri: Uri, reply: Message?) {
+    val info = Media.fileInfo(context, uri)
+    require(info.size <= Blobs.MAX_BYTES) { "Files up to ${Blobs.MAX_BYTES / 1024 / 1024} MB can be sent" }
+    val bytes = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+      context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: error("Couldn't read the file")
+    }
+    val url = Blobs.put(bytes, info.mime, info.name)
+    sendMessage(
+      chat,
+      mapOf(
+        "type" to "document", "text" to info.name, "fileName" to info.name, "fileSize" to info.size,
+        "mimeType" to info.mime, "mediaUrl" to url, "replyTo" to reply?.toReplyMap(),
+      ),
+      previewOf("document", info.name),
+    )
+  }
+
+  suspend fun sendVoice(chat: Chat, file: java.io.File, durationMs: Long, reply: Message?) {
+    val url = uploadBytes("chats/${chat.id}/${UUID.randomUUID()}.m4a", file.readBytes(), "audio/mp4")
+    file.delete()
+    sendMessage(chat, mapOf("type" to "voice", "mediaUrl" to url, "durationMs" to durationMs, "replyTo" to reply?.toReplyMap()), previewOf("voice", ""))
+  }
+
+  fun sendLocation(chat: Chat, lat: Double, lng: Double, reply: Message?) {
+    sendMessage(chat, mapOf("type" to "location", "lat" to lat, "lng" to lng, "replyTo" to reply?.toReplyMap()), previewOf("location", ""))
+  }
+
+  fun forward(message: Message, targets: List<Chat>) {
+    for (chat in targets) {
+      val fields = mapOf(
+        "type" to message.type, "text" to message.text, "mediaUrl" to message.mediaUrl,
+        "fileName" to message.fileName, "fileSize" to message.fileSize, "mimeType" to message.mimeType,
+        "durationMs" to message.durationMs, "lat" to message.lat, "lng" to message.lng, "forwarded" to true,
+      )
+      sendMessage(chat, fields, previewOf(message.type, message.text))
+    }
+  }
+
+  fun deleteForEveryone(chat: Chat, m: Message) {
+    val update = mapOf(
+      "deletedForEveryone" to true, "text" to "", "mediaUrl" to "", "fileName" to "",
+      "reactions" to emptyMap<String, String>(),
+    )
+    messages(chat.id).document(m.id).update(update)
+    if (chat.lastMessage?.messageId == m.id) chatRef(chat.id).update(mapOf("lastMessage.text" to "", "lastMessage.type" to "deleted"))
+  }
+
+  fun deleteForMe(chatId: String, m: Message) = messages(chatId).document(m.id).update("deletedFor", FieldValue.arrayUnion(uid))
+
+  fun editText(chat: Chat, m: Message, text: String) {
+    messages(chat.id).document(m.id).update(mapOf("text" to text, "edited" to true))
+    if (chat.lastMessage?.messageId == m.id) chatRef(chat.id).update("lastMessage.text", text.take(200))
+  }
+
+  fun react(chatId: String, m: Message, emoji: String?) =
+    messages(chatId).document(m.id).update("reactions.$uid", if (emoji == null || m.reactions[uid] == emoji) FieldValue.delete() else emoji)
+
+  private fun Message.toReplyMap() = mapOf(
+    "id" to id, "senderId" to senderId, "type" to type,
+    "text" to (if (type == "text" || type == "image" || type == "document") text.take(200) else ""),
+  )
+
+  // ---------- status / stories ----------
+
+  fun statusesFlow(userIds: Collection<String>): Flow<List<Status>> {
+    val ids = (userIds + uid).filter { it.isNotBlank() }.distinct()
+    val flows = ids.chunked(30).map { chunk ->
+      statuses().whereIn("userId", chunk).asFlow { s -> s.documents.map { it.toStatus() } }
+    }
+    return combine(flows) { parts ->
+      val now = System.currentTimeMillis()
+      parts.flatMap { it }.filter { it.expiresAt > now }.sortedBy { it.createdAt }
+    }
+  }
+
+  fun postTextStatus(text: String, color: Long) {
+    statuses().add(
+      mapOf(
+        "userId" to uid, "type" to "text", "text" to text.take(700), "bgColor" to color,
+        "createdAt" to FieldValue.serverTimestamp(),
+        "expiresAt" to Timestamp(Date(System.currentTimeMillis() + 24 * 3600_000L)),
+        "viewers" to emptyList<String>(),
+      )
+    )
+  }
+
+  suspend fun postImageStatus(context: Context, uri: Uri, caption: String) {
+    val url = uploadBytes("statuses/$uid/${UUID.randomUUID()}.jpg", Media.compressImage(context, uri, 1280), "image/jpeg")
+    statuses().add(
+      mapOf(
+        "userId" to uid, "type" to "image", "text" to caption.take(700), "mediaUrl" to url,
+        "createdAt" to FieldValue.serverTimestamp(),
+        "expiresAt" to Timestamp(Date(System.currentTimeMillis() + 24 * 3600_000L)),
+        "viewers" to emptyList<String>(),
+      )
+    ).await()
+  }
+
+  fun markStatusViewed(s: Status) {
+    if (s.userId == uid || uid in s.viewers) return
+    statuses().document(s.id).update("viewers", FieldValue.arrayUnion(uid))
+  }
+
+  /** Deletes my statuses older than 24 h (and their photos). Replaces the server clean-up job. */
+  suspend fun cleanupMyExpiredStatuses() {
+    if (uid.isEmpty()) return
+    val now = System.currentTimeMillis()
+    runCatching {
+      statuses().whereEqualTo("userId", uid).get().await().documents
+        .map { it.toStatus() }
+        .filter { it.expiresAt in 1 until now }
+        .forEach { deleteStatus(it) }
+    }
+  }
+
+  fun deleteStatus(s: Status) {
+    statuses().document(s.id).delete()
+    Blobs.delete(s.mediaUrl)
+  }
+
+  // ---------- calls ----------
+
+  fun callLogFlow(): Flow<List<CallLog>> {
+    val out = calls().whereEqualTo("callerId", uid).limit(100).asFlow { s -> s.documents.map { it.toCallLog() } }
+    val inc = calls().whereEqualTo("calleeId", uid).limit(100).asFlow { s -> s.documents.map { it.toCallLog() } }
+    return combine(out, inc) { a, b -> (a + b).filter { uid !in it.hiddenFor }.sortedByDescending { it.createdAt } }
+  }
+
+  fun incomingCallsFlow(): Flow<List<CallLog>> =
+    calls().whereEqualTo("calleeId", uid).whereEqualTo("status", "ringing").asFlow { s -> s.documents.map { it.toCallLog() } }
+
+  /** Hides a call from my call log only (the other person keeps theirs). */
+  fun deleteCallLog(id: String) { calls().document(id).update("hiddenFor", FieldValue.arrayUnion(uid)) }
+
+  // ---------- files (stored in Firestore, see Blobs) ----------
+
+  @Suppress("UNUSED_PARAMETER")
+  suspend fun uploadBytes(path: String, bytes: ByteArray, contentType: String): String =
+    Blobs.put(bytes, contentType, path.substringAfterLast('/'))
+}
