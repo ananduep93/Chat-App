@@ -5,8 +5,11 @@
 #
 # Secrets (repo Settings -> Secrets and variables -> Actions):
 #   GOOGLE_SERVICES_JSON   (required) the whole text of android/app/google-services.json
-#   DEBUG_KEYSTORE_BASE64  (needed for Google sign-in) your laptop's debug.keystore as base64,
-#                          so the APK has the same SHA-1 that is already saved in Firebase.
+#   DEBUG_KEYSTORE_BASE64  (optional) your laptop's debug.keystore as base64, so the APK has the
+#                          same SHA-1 as your laptop builds. Without it, the build uses
+#                          android/app/ci-debug.keystore, whose SHA-1 and SHA-256 must be added in
+#                          Firebase (Project settings -> your Android app -> Add fingerprint).
+#                          That key is public in this repo, so it is only for testing builds.
 # Variable (optional, Settings -> Secrets and variables -> Actions -> Variables):
 #   CHATAPP_PUSH_URL       address of the push server, e.g. https://your-app.vercel.app/api/notify
 #   CHATAPP_TURN_URLS      TURN relay addresses for calls, comma separated (optional)
@@ -51,7 +54,7 @@ jobs:
           printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
           echo "ready=true" >> "$GITHUB_OUTPUT"
 
-      - name: Sign with the same debug key as your laptop
+      - name: Pick the debug key
         env:
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
@@ -59,9 +62,8 @@ jobs:
           if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
             printf '%s' "$DEBUG_KEYSTORE_BASE64" | base64 -d > ~/.android/debug.keystore
           else
-            echo "::warning::No DEBUG_KEYSTORE_BASE64 secret, so this build uses a new key. Google sign-in will fail unless the SHA-1 below is added in Firebase (it changes every build)."
-            keytool -genkeypair -keystore ~/.android/debug.keystore -storepass android -keypass android \
-              -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+            # The same key every build, so the fingerprints saved in Firebase keep working.
+            cp app/ci-debug.keystore ~/.android/debug.keystore
           fi
           echo "Fingerprints of the key this APK is signed with:"
           keytool -list -v -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android | grep -E "SHA1|SHA256"
