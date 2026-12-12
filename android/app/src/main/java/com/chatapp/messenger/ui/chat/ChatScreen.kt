@@ -193,6 +193,7 @@ fun ChatScreen(nav: NavController, chatId: String) {
   var showAttach by remember { mutableStateOf(false) }
   var menu by remember { mutableStateOf(false) }
   var searching by remember { mutableStateOf(false) }
+  var muteDialog by remember { mutableStateOf(false) }
   var search by remember { mutableStateOf("") }
   var uploads by remember { mutableIntStateOf(0) }
   var askLocation by remember { mutableStateOf(false) }
@@ -362,8 +363,11 @@ fun ChatScreen(nav: NavController, chatId: String) {
             DropdownMenu(menu, { menu = false }) {
               DropdownMenuItem({ Text(if (c.isGroup) "Group info" else "View contact") }, { menu = false; nav.navigate("info/$chatId") })
               DropdownMenuItem({ Text("Search") }, { menu = false; searching = true })
-              val muted = Repo.uid in c.mutedBy
-              DropdownMenuItem({ Text(if (muted) "Unmute notifications" else "Mute notifications") }, { menu = false; Repo.setMuted(chatId, !muted) })
+              val muted = com.chatapp.messenger.ui.common.isMuted(c)
+              DropdownMenuItem({ Text(if (muted) "Unmute notifications" else "Mute notifications") }, {
+                menu = false
+                if (muted) com.chatapp.messenger.ui.common.unmute(c) else muteDialog = true
+              })
               DropdownMenuItem({ Text("Clear chat") }, { menu = false; Repo.clearChat(chatId) })
               if (other != null) DropdownMenuItem({ Text(if (iBlocked) "Unblock" else "Block") }, { menu = false; Repo.setBlocked(other.uid, !iBlocked) })
             }

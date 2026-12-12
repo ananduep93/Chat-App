@@ -478,7 +478,7 @@ object CallManager {
 
   private fun startRingtone() {
     runCatching {
-      ringtone = RingtoneManager.getRingtone(app, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE))?.apply {
+      ringtone = RingtoneManager.getRingtone(app, com.chatapp.messenger.push.NotifyPrefs.callRingtoneUri())?.apply {
         if (android.os.Build.VERSION.SDK_INT >= 28) isLooping = true
         play()
       }

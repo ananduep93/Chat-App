@@ -161,12 +161,17 @@ fun ChatInfoScreen(nav: NavController, chatId: String) {
           supportingContent = { Text(if (c.isGroup) "Description" else "About") },
           modifier = if (c.isGroup && isAdmin) Modifier.clickable { editName = true } else Modifier,
         )
-        val muted = Repo.uid in c.mutedBy
+        val muted = com.chatapp.messenger.ui.common.isMuted(c)
+        var muteDialog by remember { mutableStateOf(false) }
         ListItem(
           headlineContent = { Text("Mute notifications") },
+          supportingContent = if (muted) {{ Text(com.chatapp.messenger.ui.common.muteLabel(c)) }} else null,
           leadingContent = { Icon(Icons.AutoMirrored.Filled.VolumeOff, null) },
-          trailingContent = { Switch(muted, { Repo.setMuted(chatId, it) }) },
+          trailingContent = {
+            Switch(muted, { on -> if (on) muteDialog = true else com.chatapp.messenger.ui.common.unmute(c) })
+          },
         )
+        if (muteDialog) com.chatapp.messenger.ui.common.MuteDialog(c) { muteDialog = false }
         HorizontalDivider(thickness = 8.dp, color = MaterialTheme.colorScheme.surfaceVariant)
       }
       if (c.isGroup) {
@@ -377,12 +382,10 @@ fun SettingsScreen(nav: NavController, onSignedOut: () -> Unit) {
           },
         )
         ListItem(
-          headlineContent = { Text("Notification sounds") },
-          supportingContent = { Text("Message and call tones, vibration") },
+          headlineContent = { Text("Notification settings") },
+          supportingContent = { Text("Message preview, tones, vibration, pop-ups and group notifications") },
           leadingContent = { Icon(Icons.Default.Notifications, null) },
-          modifier = Modifier.clickable {
-            context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
-          },
+          modifier = Modifier.clickable { nav.navigate("settings/notifications") },
         )
         ListItem(
           headlineContent = { Text("Run in background") },

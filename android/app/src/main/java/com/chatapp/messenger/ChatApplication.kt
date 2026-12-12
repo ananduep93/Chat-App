@@ -30,6 +30,7 @@ class ChatApplication : Application(), coil3.SingletonImageLoader.Factory {
     FirebaseApp.initializeApp(this)
     Prefs.init(this)
     com.chatapp.messenger.data.Blobs.init(this)
+    com.chatapp.messenger.push.NotifyPrefs.init(this)
     Notifications.createChannels(this)
     if (!Repo.isConfigured(this)) return
 

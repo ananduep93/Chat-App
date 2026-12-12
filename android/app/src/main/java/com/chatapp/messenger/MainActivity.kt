@@ -136,6 +136,7 @@ class MainActivity : ComponentActivity() {
       composable("contacts/{mode}") { ContactsScreen(nav, it.arguments?.getString("mode") ?: "chat") }
       composable("newgroup") { NewGroupScreen(nav) }
       composable("settings") { SettingsScreen(nav, onSignedOut = { relaunch() }) }
+      composable("settings/notifications") { com.chatapp.messenger.ui.settings.NotificationSettingsScreen(nav) }
       composable("status/new") { StatusComposerScreen(nav) }
       composable("status/{uid}") { StatusViewerScreen(nav, it.arguments?.getString("uid").orEmpty()) }
       composable("share") {

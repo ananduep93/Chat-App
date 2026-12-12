@@ -284,8 +284,9 @@ private fun ChatRow(nav: NavController, chat: Chat, users: Map<String, User>, @S
   val context = LocalContext.current
   val me = Repo.uid
   var menu by remember { mutableStateOf(false) }
+  var muteDialog by remember { mutableStateOf(false) }
   val unread = chat.unread[me] ?: 0
-  val muted = me in chat.mutedBy
+  val muted = com.chatapp.messenger.ui.common.isMuted(chat)
   val typers = rememberTypers(chat)
   val last = chat.lastMessage
   val cleared = (chat.clearedAt[me] ?: 0) >= (last?.ts ?: 0) && chat.clearedAt[me] != null
@@ -340,13 +341,17 @@ private fun ChatRow(nav: NavController, chat: Chat, users: Map<String, User>, @S
     DropdownMenu(menu, { menu = false }) {
       val pinned = me in chat.pinnedBy
       DropdownMenuItem({ Text(if (pinned) "Unpin chat" else "Pin chat") }, { menu = false; Repo.setPinned(chat.id, !pinned) })
-      DropdownMenuItem({ Text(if (muted) "Unmute notifications" else "Mute notifications") }, { menu = false; Repo.setMuted(chat.id, !muted) })
+      DropdownMenuItem({ Text(if (muted) "Unmute notifications" else "Mute notifications") }, {
+        menu = false
+        if (muted) com.chatapp.messenger.ui.common.unmute(chat) else muteDialog = true
+      })
       val archived = me in chat.archivedBy
       DropdownMenuItem({ Text(if (archived) "Unarchive chat" else "Archive chat") }, { menu = false; Repo.setArchived(chat.id, !archived) })
       if (unread > 0) DropdownMenuItem({ Text("Mark as read") }, { menu = false; Repo.markRead(chat.id, true) })
       DropdownMenuItem({ Text("Clear chat") }, { menu = false; Repo.clearChat(chat.id) })
     }
   }
+  if (muteDialog) com.chatapp.messenger.ui.common.MuteDialog(chat) { muteDialog = false }
   HorizontalDivider(Modifier.padding(start = 82.dp), color = LocalChatColors.current.divider, thickness = 0.5.dp)
 }
 

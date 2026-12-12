@@ -7,8 +7,6 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.media.AudioAttributes
-import android.media.RingtoneManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.Person
@@ -19,8 +17,6 @@ import com.chatapp.messenger.R
 import com.chatapp.messenger.call.CallActivity
 
 object Notifications {
-  const val CH_MESSAGES = "messages"
-  const val CH_CALLS = "calls"
   const val CH_BACKGROUND = "background"
   const val KEY_REPLY = "reply_text"
   private const val CALL_ID = 7_000_001
@@ -30,24 +26,8 @@ object Notifications {
 
   fun createChannels(context: Context) {
     val nm = context.getSystemService(NotificationManager::class.java)
-    nm.createNotificationChannel(
-      NotificationChannel(CH_MESSAGES, "Messages", NotificationManager.IMPORTANCE_HIGH).apply {
-        description = "New messages"
-        enableVibration(true)
-      }
-    )
-    nm.createNotificationChannel(
-      NotificationChannel(CH_CALLS, "Calls", NotificationManager.IMPORTANCE_HIGH).apply {
-        description = "Incoming voice and video calls"
-        setSound(
-          RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE),
-          AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
-            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build(),
-        )
-        enableVibration(true)
-        vibrationPattern = longArrayOf(0, 800, 800, 800, 800)
-      }
-    )
+    // Message and call channels follow the notification settings (see NotifyPrefs).
+    NotifyPrefs.ensureChannels(context)
     nm.createNotificationChannel(
       NotificationChannel(CH_BACKGROUND, "Background connection", NotificationManager.IMPORTANCE_MIN).apply {
         description = "Keeps Chat App connected so messages and calls arrive. You can hide this notification."
@@ -78,8 +58,11 @@ object Notifications {
 
   fun showMessage(context: Context, chatId: String, chatTitle: String, sender: String, text: String, isGroup: Boolean) {
     if (!canPost(context)) return
+    // Notifications off for chats or groups, or this chat is muted on this phone.
+    if (!NotifyPrefs.shouldNotify(chatId, isGroup)) return
+    val shown = if (NotifyPrefs.settings.value.preview) text else "New message"
     val lines = history.getOrPut(chatId) { mutableListOf() }
-    lines += Line(sender, text, System.currentTimeMillis())
+    lines += Line(sender, shown, System.currentTimeMillis())
     while (lines.size > 8) lines.removeAt(0)
 
     val me = Person.Builder().setName("You").build()
@@ -103,14 +86,15 @@ object Notifications {
     }
     val readPi = PendingIntent.getBroadcast(context, idFor(chatId) + 1, readIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 
-    val n = NotificationCompat.Builder(context, CH_MESSAGES)
+    val n = NotificationCompat.Builder(context, NotifyPrefs.messageChannel(context))
       .setSmallIcon(R.drawable.ic_notification)
       .setColor(0xFF00A884.toInt())
       .setStyle(style)
       .setContentIntent(openChatIntent(context, chatId))
       .setAutoCancel(true)
       .setCategory(NotificationCompat.CATEGORY_MESSAGE)
-      .setPriority(NotificationCompat.PRIORITY_HIGH)
+      .setPriority(if (NotifyPrefs.settings.value.popup) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
+      .setVisibility(if (NotifyPrefs.settings.value.preview) NotificationCompat.VISIBILITY_PRIVATE else NotificationCompat.VISIBILITY_SECRET)
       .addAction(replyAction)
       .addAction(R.drawable.ic_notification, "Mark as read", readPi)
       .setGroup("messages")
@@ -145,7 +129,7 @@ object Notifications {
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
     val caller = Person.Builder().setName(callerName).setImportant(true).build()
-    val n = NotificationCompat.Builder(context, CH_CALLS)
+    val n = NotificationCompat.Builder(context, NotifyPrefs.callChannel(context))
       .setSmallIcon(R.drawable.ic_notification)
       .setContentTitle(callerName)
       .setContentText(if (video) "Incoming video call" else "Incoming voice call")
