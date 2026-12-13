@@ -1,5 +1,7 @@
 package com.chatapp.messenger.ui.profile
 
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.TextFields
 import android.content.Intent
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -22,16 +24,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.Fingerprint
-import androidx.compose.material.icons.filled.Security
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.TextFields
-import com.chatapp.messenger.data.LocalStore
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.DarkMode
@@ -43,6 +42,7 @@ import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.Wallpaper
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material3.AlertDialog
@@ -167,12 +167,17 @@ fun ChatInfoScreen(nav: NavController, chatId: String) {
           supportingContent = { Text(if (c.isGroup) "Description" else "About") },
           modifier = if (c.isGroup && isAdmin) Modifier.clickable { editName = true } else Modifier,
         )
-        val muted = Repo.uid in c.mutedBy
+        val muted = com.chatapp.messenger.ui.common.isMuted(c)
+        var muteDialog by remember { mutableStateOf(false) }
         ListItem(
           headlineContent = { Text("Mute notifications") },
+          supportingContent = if (muted) {{ Text(com.chatapp.messenger.ui.common.muteLabel(c)) }} else null,
           leadingContent = { Icon(Icons.AutoMirrored.Filled.VolumeOff, null) },
-          trailingContent = { Switch(muted, { Repo.setMuted(chatId, it) }) },
+          trailingContent = {
+            Switch(muted, { on -> if (on) muteDialog = true else com.chatapp.messenger.ui.common.unmute(c) })
+          },
         )
+        if (muteDialog) com.chatapp.messenger.ui.common.MuteDialog(c) { muteDialog = false }
         HorizontalDivider(thickness = 8.dp, color = MaterialTheme.colorScheme.surfaceVariant)
       }
       if (c.isGroup) {
@@ -281,7 +286,7 @@ private fun DangerItem(icon: ImageVector, label: String, onClick: () -> Unit) {
 
 // ---------------- settings ----------------
 
-private val WALLPAPERS = listOf(0L, 0xFFDDEBFF, 0xFFDDF3FB, 0xFFFDE7EF, 0xFFE6F6EC, 0xFF0C2A5A, 0xFF0F1A2E)
+private val WALLPAPERS = listOf(0L, 0xFFD7E3D4, 0xFFF2E7D5, 0xFFCFE0F0, 0xFFF4D9DF, 0xFF2A3942, 0xFF102A24)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -294,16 +299,15 @@ fun SettingsScreen(nav: NavController, onSignedOut: () -> Unit) {
   var editProfile by remember { mutableStateOf(false) }
   var themeDialog by remember { mutableStateOf(false) }
   var wallpaperDialog by remember { mutableStateOf(false) }
+  val pickWallpaper = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+    if (uri != null) scope.launch {
+      runCatching { Prefs.setWallpaperImage(context, uri) }
+        .onSuccess { android.widget.Toast.makeText(context, "Wallpaper set", android.widget.Toast.LENGTH_SHORT).show() }
+        .onFailure { android.widget.Toast.makeText(context, "Couldn't use that photo", android.widget.Toast.LENGTH_SHORT).show() }
+    }
+  }
   var logoutDialog by remember { mutableStateOf(false) }
   var blockedDialog by remember { mutableStateOf(false) }
-  var lockDialog by remember { mutableStateOf(false) }
-  var sizeDialog by remember { mutableStateOf(false) }
-  val appLock by LocalStore.appLock.collectAsState()
-  val lockAfter by LocalStore.lockAfter.collectAsState()
-  val screenSecurity by LocalStore.screenSecurity.collectAsState()
-  val fontScale by LocalStore.fontScale.collectAsState()
-  val enterToSend by LocalStore.enterToSend.collectAsState()
-  val starredCount = LocalStore.starred.collectAsState().value.size
   val pickPhoto = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
     if (uri != null) scope.launch { runCatching { Repo.saveProfile(me?.name.orEmpty(), me?.about, uri, context) } }
   }
@@ -355,71 +359,81 @@ fun SettingsScreen(nav: NavController, onSignedOut: () -> Unit) {
           leadingContent = { Icon(Icons.Default.Block, null) },
           modifier = Modifier.clickable { blockedDialog = true },
         )
+        val lockOn by com.chatapp.messenger.security.AppLock.enabled.collectAsState()
         ListItem(
           headlineContent = { Text("App lock") },
-          supportingContent = {
-            Text(if (appLock) "On · locks " + when (lockAfter) { 60 -> "after 1 minute"; 1800 -> "after 30 minutes"; else -> "immediately" } + " in the background"
-              else "Require fingerprint, face or screen lock to open Chat App")
-          },
-          leadingContent = { Icon(Icons.Default.Fingerprint, null) },
+          supportingContent = { Text("Ask for your fingerprint, face or screen lock to open the app") },
+          leadingContent = { Icon(Icons.Default.Lock, null) },
           trailingContent = {
-            Switch(appLock, { on ->
-              val keyguard = context.getSystemService(android.app.KeyguardManager::class.java)
-              if (on && !keyguard.isDeviceSecure) {
-                android.widget.Toast.makeText(context, "Set up a screen lock in your phone's settings first", android.widget.Toast.LENGTH_LONG).show()
-              } else LocalStore.setAppLock(on)
+            Switch(lockOn, { on ->
+              (context as? androidx.fragment.app.FragmentActivity)?.let { com.chatapp.messenger.security.AppLock.setEnabled(it, on) }
             })
           },
-          modifier = Modifier.clickable { if (appLock) lockDialog = true },
-        )
-        ListItem(
-          headlineContent = { Text("Screen security") },
-          supportingContent = { Text("Block screenshots and screen recording inside the app") },
-          leadingContent = { Icon(Icons.Default.Security, null) },
-          trailingContent = { Switch(screenSecurity, { LocalStore.setScreenSecurity(it) }) },
         )
       }
       item { SectionLabel("Chats") }
       item {
+        ListItem(
+          headlineContent = { Text("Starred messages") },
+          leadingContent = { Icon(Icons.Default.Star, null) },
+          modifier = Modifier.clickable { nav.navigate("starred") },
+        )
         ListItem(
           headlineContent = { Text("Theme") },
           supportingContent = { Text(when (theme) { "light" -> "Light"; "dark" -> "Dark"; else -> "System default" }) },
           leadingContent = { Icon(Icons.Default.DarkMode, null) },
           modifier = Modifier.clickable { themeDialog = true },
         )
+        AccentPicker()
+        run {
+          val scale by com.chatapp.messenger.data.LocalStore.fontScale.collectAsState()
+          val enter by com.chatapp.messenger.data.LocalStore.enterToSend.collectAsState()
+          ListItem(
+            headlineContent = { Text("Message text size") },
+            supportingContent = { Text(when { scale < 0.95f -> "Small"; scale > 1.05f -> "Large"; else -> "Default" }) },
+            leadingContent = { Icon(Icons.Default.TextFields, null) },
+            modifier = Modifier.clickable {
+              com.chatapp.messenger.data.LocalStore.setFontScale(when { scale < 0.95f -> 1f; scale > 1.05f -> 0.88f; else -> 1.15f })
+            },
+          )
+          ListItem(
+            headlineContent = { Text("Enter is send") },
+            supportingContent = { Text("Use the keyboard's send key instead of a new line") },
+            leadingContent = { Icon(Icons.AutoMirrored.Filled.Send, null) },
+            trailingContent = { Switch(enter, { com.chatapp.messenger.data.LocalStore.setEnterToSend(it) }) },
+          )
+        }
         ListItem(
           headlineContent = { Text("Wallpaper") },
           leadingContent = { Icon(Icons.Default.Wallpaper, null) },
           modifier = Modifier.clickable { wallpaperDialog = true },
         )
-        ListItem(
-          headlineContent = { Text("Message text size") },
-          supportingContent = { Text(when { fontScale < 0.95f -> "Small"; fontScale > 1.05f -> "Large"; else -> "Default" }) },
-          leadingContent = { Icon(Icons.Default.TextFields, null) },
-          modifier = Modifier.clickable { sizeDialog = true },
-        )
-        ListItem(
-          headlineContent = { Text("Enter is send") },
-          supportingContent = { Text("The keyboard's Enter key sends your message") },
-          leadingContent = { Icon(Icons.AutoMirrored.Filled.Send, null) },
-          trailingContent = { Switch(enterToSend, { LocalStore.setEnterToSend(it) }) },
-        )
-        ListItem(
-          headlineContent = { Text("Starred messages") },
-          supportingContent = { Text(if (starredCount == 0) "None yet" else "$starredCount starred") },
-          leadingContent = { Icon(Icons.Default.Star, null) },
-          modifier = Modifier.clickable { nav.navigate("starred") },
-        )
       }
       item { SectionLabel("Notifications") }
       item {
+        var stayConnected by remember { mutableStateOf(com.chatapp.messenger.data.Prefs.backgroundConnection(context)) }
         ListItem(
-          headlineContent = { Text("Notification sounds") },
-          supportingContent = { Text("Message and call tones, vibration") },
-          leadingContent = { Icon(Icons.Default.Notifications, null) },
-          modifier = Modifier.clickable {
-            context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+          headlineContent = { Text("Stay connected in background") },
+          supportingContent = {
+            Text(
+              if (com.chatapp.messenger.push.PushSender.enabled) "Usually not needed: messages arrive as push notifications. Turn on only if notifications are late. Keeps the app running with a permanent notification."
+              else "Keeps the app running with a permanent notification so messages arrive when it's closed. Off: the app stops when you leave it."
+            )
           },
+          leadingContent = { Icon(Icons.Default.Notifications, null) },
+          trailingContent = {
+            Switch(stayConnected, { on ->
+              stayConnected = on
+              com.chatapp.messenger.data.Prefs.setBackgroundConnection(context, on)
+              if (on) com.chatapp.messenger.push.SyncService.start(context) else com.chatapp.messenger.push.SyncService.stop(context)
+            })
+          },
+        )
+        ListItem(
+          headlineContent = { Text("Notification settings") },
+          supportingContent = { Text("Message preview, tones, vibration, pop-ups and group notifications") },
+          leadingContent = { Icon(Icons.Default.Notifications, null) },
+          modifier = Modifier.clickable { nav.navigate("settings/notifications") },
         )
         ListItem(
           headlineContent = { Text("Run in background") },
@@ -444,9 +458,20 @@ fun SettingsScreen(nav: NavController, onSignedOut: () -> Unit) {
           supportingContent = { Text("Messages are stored in your Firebase project and protected by its security rules") },
           leadingContent = { Icon(Icons.Default.Lock, null) },
         )
+        ListItem(
+          headlineContent = { Text("Check for updates") },
+          supportingContent = { Text("You have version " + com.chatapp.messenger.BuildConfig.VERSION_NAME) },
+          leadingContent = { Icon(Icons.Default.SystemUpdate, null) },
+          modifier = Modifier.clickable {
+            scope.launch {
+              if (!com.chatapp.messenger.update.Updater.check(force = true))
+                android.widget.Toast.makeText(context, "You have the latest version", android.widget.Toast.LENGTH_SHORT).show()
+            }
+          },
+        )
         DangerItem(Icons.AutoMirrored.Filled.Logout, "Log out") { logoutDialog = true }
         Text(
-          "Chat App 2.0", color = LocalChatColors.current.muted, fontSize = 12.sp,
+          "Chat App " + com.chatapp.messenger.BuildConfig.VERSION_NAME, color = LocalChatColors.current.muted, fontSize = 12.sp,
           modifier = Modifier.fillMaxWidth().padding(24.dp),
         )
       }
@@ -477,38 +502,6 @@ fun SettingsScreen(nav: NavController, onSignedOut: () -> Unit) {
     )
   }
 
-  if (lockDialog) AlertDialog(
-    onDismissRequest = { lockDialog = false },
-    title = { Text("Lock automatically") },
-    text = {
-      Column {
-        listOf(0 to "Immediately", 60 to "After 1 minute", 1800 to "After 30 minutes").forEach { (k, label) ->
-          Row(Modifier.fillMaxWidth().clickable { LocalStore.setLockAfter(k); lockDialog = false }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            RadioButton(lockAfter == k, { LocalStore.setLockAfter(k); lockDialog = false })
-            Text(label)
-          }
-        }
-      }
-    },
-    confirmButton = {},
-  )
-
-  if (sizeDialog) AlertDialog(
-    onDismissRequest = { sizeDialog = false },
-    title = { Text("Message text size") },
-    text = {
-      Column {
-        listOf(0.88f to "Small", 1f to "Default", 1.15f to "Large").forEach { (k, label) ->
-          Row(Modifier.fillMaxWidth().clickable { LocalStore.setFontScale(k); sizeDialog = false }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            RadioButton(kotlin.math.abs(fontScale - k) < 0.01f, { LocalStore.setFontScale(k); sizeDialog = false })
-            Text(label, fontSize = (16 * k).sp)
-          }
-        }
-      }
-    },
-    confirmButton = {},
-  )
-
   if (themeDialog) AlertDialog(
     onDismissRequest = { themeDialog = false },
     title = { Text("Choose theme") },
@@ -529,6 +522,7 @@ fun SettingsScreen(nav: NavController, onSignedOut: () -> Unit) {
     onDismissRequest = { wallpaperDialog = false },
     title = { Text("Chat wallpaper") },
     text = {
+      Column {
       Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         WALLPAPERS.forEach { color ->
           Box(
@@ -538,6 +532,12 @@ fun SettingsScreen(nav: NavController, onSignedOut: () -> Unit) {
               .clickable { Prefs.setWallpaper(context, color); wallpaperDialog = false },
           )
         }
+      }
+      Spacer(Modifier.height(12.dp))
+      TextButton({
+        wallpaperDialog = false
+        pickWallpaper.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+      }) { Icon(Icons.Default.Wallpaper, null); Spacer(Modifier.width(8.dp)); Text("Choose a photo") }
       }
     },
     confirmButton = { TextButton({ wallpaperDialog = false }) { Text("Done") } },
@@ -569,5 +569,31 @@ fun SettingsScreen(nav: NavController, onSignedOut: () -> Unit) {
       TextButton({ logoutDialog = false; com.chatapp.messenger.push.SyncService.stop(context); scope.launch { Repo.signOut(); onSignedOut() } }) { Text("Log out", color = MaterialTheme.colorScheme.error) }
     },
     dismissButton = { TextButton({ logoutDialog = false }) { Text("Cancel") } },
+  )
+}
+
+@Composable
+private fun AccentPicker() {
+  val context = LocalContext.current
+  val current by Prefs.accent.collectAsState()
+  ListItem(
+    headlineContent = { Text("Accent colour") },
+    supportingContent = {
+      Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        com.chatapp.messenger.ui.theme.Accents.forEach { a ->
+          val on = a.key == current
+          Box(
+            Modifier.size(34.dp).clip(CircleShape)
+              .background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(a.light, a.second)))
+              .border(if (on) 3.dp else 0.dp, if (on) MaterialTheme.colorScheme.onSurface else Color.Transparent, CircleShape)
+              .clickable { Prefs.setAccent(context, a.key) },
+            contentAlignment = Alignment.Center,
+          ) {
+            if (on) Icon(Icons.Default.Check, a.label, tint = Color.White, modifier = Modifier.size(18.dp))
+          }
+        }
+      }
+    },
+    leadingContent = { Icon(Icons.Default.Palette, null) },
   )
 }

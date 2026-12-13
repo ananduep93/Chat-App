@@ -48,6 +48,8 @@ data class Chat(
   val pinnedBy: List<String> = emptyList(),
   val archivedBy: List<String> = emptyList(),
   val clearedAt: Map<String, Long> = emptyMap(),
+  /** New messages vanish this many ms after sending (0 = off). */
+  val disappearAfter: Long = 0,
 ) {
   val isGroup get() = type == "group"
   fun other(me: String) = members.firstOrNull { it != me } ?: me
@@ -64,7 +66,7 @@ data class Message(
   val id: String = "",
   val chatId: String = "",
   val senderId: String = "",
-  val type: String = "text", // text | image | voice | document | location | system
+  val type: String = "text", // text | image | video | voice | document | location | poll | system
   val text: String = "",
   val mediaUrl: String = "",
   val fileName: String = "",
@@ -82,6 +84,14 @@ data class Message(
   val forwarded: Boolean = false,
   val edited: Boolean = false,
   val pending: Boolean = false,
+  val thumbUrl: String = "",
+  val viewOnce: Boolean = false,
+  val openedBy: List<String> = emptyList(),
+  val expiresAt: Long = 0,
+  val mentions: List<String> = emptyList(),
+  val pollOptions: List<String> = emptyList(),
+  /** uid -> chosen option index */
+  val votes: Map<String, Int> = emptyMap(),
 )
 
 data class Status(
@@ -170,6 +180,7 @@ fun DocumentSnapshot.toChat(): Chat {
     pinnedBy = get("pinnedBy").strList(),
     archivedBy = get("archivedBy").strList(),
     clearedAt = (get("clearedAt", est)).millisMap(),
+    disappearAfter = getLong("disappearAfter") ?: 0,
   )
 }
 
@@ -205,6 +216,13 @@ fun DocumentSnapshot.toMessage(chatId: String): Message {
     forwarded = getBoolean("forwarded") ?: false,
     edited = getBoolean("edited") ?: false,
     pending = metadata.hasPendingWrites(),
+    thumbUrl = getString("thumbUrl").orEmpty(),
+    viewOnce = getBoolean("viewOnce") ?: false,
+    openedBy = get("openedBy").strList(),
+    expiresAt = getLong("expiresAt") ?: 0,
+    mentions = get("mentions").strList(),
+    pollOptions = get("pollOptions").strList(),
+    votes = (get("votes") as? Map<String, Any?>)?.mapNotNull { (k, v) -> (v as? Number)?.toInt()?.let { k to it } }?.toMap() ?: emptyMap(),
   )
 }
 
@@ -235,6 +253,9 @@ fun DocumentSnapshot.toCallLog() = CallLog(
 /** One-line preview used in chat lists and notifications. */
 fun previewOf(type: String, text: String): String = when (type) {
   "image" -> "📷 " + text.ifBlank { "Photo" }
+  "video" -> "🎬 " + text.ifBlank { "Video" }
+  "poll" -> "📊 " + text.ifBlank { "Poll" }
+  "viewonce" -> "1️⃣ Photo"
   "voice" -> "🎤 Voice message"
   "document" -> "📄 " + text.ifBlank { "Document" }
   "location" -> "📍 Location"

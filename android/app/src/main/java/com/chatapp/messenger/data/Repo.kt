@@ -51,8 +51,11 @@ object Repo {
 
   // ---------- listeners as flows ----------
 
-  private fun <T> Query.asFlow(map: (QuerySnapshot) -> T): Flow<T> = callbackFlow {
-    val reg = addSnapshotListener(MetadataChanges.INCLUDE) { snap, err ->
+  // Listeners only fire when the data changes. Metadata-only events (from cache -> from server)
+  // doubled the number of updates and made every screen redraw twice. Only the message list asks
+  // for them, so the clock icon turns into a tick as soon as the server has the message.
+  private fun <T> Query.asFlow(includeMetadata: Boolean = false, map: (QuerySnapshot) -> T): Flow<T> = callbackFlow {
+    val reg = addSnapshotListener(if (includeMetadata) MetadataChanges.INCLUDE else MetadataChanges.EXCLUDE) { snap, err ->
       if (err != null) Log.w(TAG, "query failed", err)
       if (snap != null) trySend(map(snap))
     }
@@ -60,7 +63,7 @@ object Repo {
   }
 
   private fun <T> DocumentReference.asFlow(map: (DocumentSnapshot) -> T?): Flow<T?> = callbackFlow {
-    val reg = addSnapshotListener(MetadataChanges.INCLUDE) { snap, err ->
+    val reg = addSnapshotListener(MetadataChanges.EXCLUDE) { snap, err ->
       if (err != null) Log.w(TAG, "doc failed", err)
       if (snap != null) trySend(if (snap.exists()) map(snap) else null)
     }
@@ -277,19 +280,20 @@ object Repo {
     messages(chatId).orderBy("createdAt").limitToLast(5000).get().await().documents.map { it.toMessage(chatId) }
 
   fun messagesFlow(chatId: String, limit: Long): Flow<List<Message>> =
-    messages(chatId).orderBy("createdAt").limitToLast(limit).asFlow { s -> s.documents.map { it.toMessage(chatId) } }
+    messages(chatId).orderBy("createdAt").limitToLast(limit).asFlow(includeMetadata = true) { s -> s.documents.map { it.toMessage(chatId) } }
 
   /**
    * Saves a message and updates the chat's last message and unread counters in one batch.
    * Not awaited: with no connection Firestore queues the write and sends it later.
    */
-  fun sendMessage(chat: Chat, fields: Map<String, Any?>, previewText: String) {
+  fun sendMessage(chat: Chat, fields: Map<String, Any?>, previewText: String, file: Blobs.Staged? = null, thumb: Blobs.Staged? = null) {
     val ref = messages(chat.id).document()
     val type = fields["type"] as? String ?: "text"
     val data = HashMap<String, Any?>(fields).apply {
       put("senderId", uid)
       put("createdAt", FieldValue.serverTimestamp())
       put("clientTs", System.currentTimeMillis())
+      if (chat.disappearAfter > 0) put("expiresAt", System.currentTimeMillis() + chat.disappearAfter)
     }
     val chatUpdate = hashMapOf<String, Any>(
       "lastMessage" to mapOf(
@@ -302,12 +306,98 @@ object Repo {
       "archivedBy" to FieldValue.arrayRemove(*chat.members.filter { it != uid }.toTypedArray().ifEmpty { arrayOf("-") }),
     )
     chat.members.filter { it != uid }.forEach { chatUpdate["unread.$it"] = FieldValue.increment(1) }
-    db.batch().set(ref, data).update(chatRef(chat.id), chatUpdate).commit()
-      .addOnFailureListener { Log.e(TAG, "send failed", it) }
+    val batch = db.batch()
+    // A photo, voice note or document goes in the same write, so the message shows straight away.
+    file?.addTo(batch)
+    thumb?.addTo(batch)
+    batch.set(ref, data).update(chatRef(chat.id), chatUpdate).commit()
+      // Once the server has the message, ask the push server to notify the other members.
+      .addOnSuccessListener { com.chatapp.messenger.push.PushSender.message(chat.id, ref.id) }
+      .addOnFailureListener {
+        Log.e(TAG, "send failed", it)
+        if (file != null) Blobs.toast("Couldn't send the file. Please try again.")
+      }
   }
 
-  fun sendText(chat: Chat, text: String, reply: Message?, forwarded: Boolean = false) {
-    sendMessage(chat, mapOf("type" to "text", "text" to text, "replyTo" to reply?.toReplyMap(), "forwarded" to forwarded), text)
+  fun sendText(chat: Chat, text: String, reply: Message?, forwarded: Boolean = false, mentions: List<String> = emptyList()) {
+    sendMessage(
+      chat,
+      mapOf("type" to "text", "text" to text, "replyTo" to reply?.toReplyMap(), "forwarded" to forwarded, "mentions" to mentions),
+      text,
+    )
+  }
+
+  suspend fun sendVideo(context: Context, chat: Chat, uri: Uri, caption: String, reply: Message?) {
+    val info = Media.fileInfo(context, uri)
+    require(info.size <= Blobs.MAX_BYTES) { "Videos up to ${Blobs.MAX_BYTES / 1024 / 1024} MB can be sent. Try a shorter clip." }
+    val (bytes, thumbBytes, duration) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+      val b = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: error("Couldn't read the video")
+      val r = android.media.MediaMetadataRetriever()
+      try {
+        r.setDataSource(context, uri)
+        val d = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+        val frame = r.getFrameAtTime(0)
+        val t = frame?.let { bmp ->
+          val scale = 480f / maxOf(bmp.width, bmp.height).coerceAtLeast(1)
+          val small = if (scale < 1f) android.graphics.Bitmap.createScaledBitmap(bmp, (bmp.width * scale).toInt(), (bmp.height * scale).toInt(), true) else bmp
+          java.io.ByteArrayOutputStream().also { small.compress(android.graphics.Bitmap.CompressFormat.JPEG, 70, it) }.toByteArray()
+        }
+        Triple(b, t, d)
+      } finally { runCatching { r.release() } }
+    }
+    val file = Blobs.stage(bytes, info.mime.ifBlank { "video/mp4" }, info.name.ifBlank { "${UUID.randomUUID()}.mp4" })
+    val thumb = thumbBytes?.let { Blobs.stage(it, "image/jpeg", "${UUID.randomUUID()}.jpg") }
+    sendMessage(
+      chat,
+      mapOf(
+        "type" to "video", "text" to caption, "mediaUrl" to file.ref, "thumbUrl" to (thumb?.ref ?: ""),
+        "fileName" to info.name, "fileSize" to info.size, "mimeType" to info.mime.ifBlank { "video/mp4" },
+        "durationMs" to duration, "replyTo" to reply?.toReplyMap(),
+      ),
+      previewOf("video", caption), file, thumb,
+    )
+  }
+
+  fun sendPoll(chat: Chat, question: String, options: List<String>) {
+    sendMessage(
+      chat,
+      mapOf("type" to "poll", "text" to question.take(300), "pollOptions" to options.map { it.take(100) }.take(10), "votes" to emptyMap<String, Long>()),
+      previewOf("poll", question),
+    )
+  }
+
+  /** Vote for an option; voting for the same option again takes the vote back. */
+  fun vote(chatId: String, m: Message, option: Int) =
+    messages(chatId).document(m.id).update("votes.$uid", if (m.votes[uid] == option) FieldValue.delete() else option)
+
+  fun setStarred(chatId: String, m: Message, on: Boolean) =
+    messages(chatId).document(m.id).update("starredBy", if (on) FieldValue.arrayUnion(uid) else FieldValue.arrayRemove(uid))
+
+  fun markOpened(chatId: String, m: Message) =
+    messages(chatId).document(m.id).update("openedBy", FieldValue.arrayUnion(uid))
+
+  /** Messages I starred in one chat (newest first). */
+  fun starredFlow(chatId: String): Flow<List<Message>> =
+    messages(chatId).whereArrayContains("starredBy", uid).asFlow { s ->
+      s.documents.map { it.toMessage(chatId) }.filter { !it.deletedForEveryone }.sortedByDescending { it.createdAt }
+    }
+
+  fun setDisappearing(chat: Chat, afterMs: Long) {
+    chatRef(chat.id).update("disappearAfter", afterMs)
+    sendSystem(
+      chat.id,
+      if (afterMs <= 0) "turned off disappearing messages"
+      else "turned on disappearing messages. New messages will vanish after ${disappearLabel(afterMs)}",
+    )
+  }
+
+  /** My own messages whose time is up are wiped, so their text and files are gone for everyone. */
+  fun sweepExpired(chat: Chat, list: List<Message>) {
+    val now = System.currentTimeMillis()
+    list.filter { it.senderId == uid && it.expiresAt in 1..now && !it.deletedForEveryone && !it.pending }
+      .take(20).forEach { m ->
+        messages(chat.id).document(m.id).update(mapOf("deletedForEveryone" to true, "text" to "", "mediaUrl" to "", "fileName" to ""))
+      }
   }
 
   fun sendSystem(chatId: String, text: String) {
@@ -320,10 +410,14 @@ object Repo {
     )
   }
 
-  suspend fun sendImage(context: Context, chat: Chat, uri: Uri, caption: String, reply: Message?) {
+  suspend fun sendImage(context: Context, chat: Chat, uri: Uri, caption: String, reply: Message?, viewOnce: Boolean = false) {
     val bytes = Media.compressImage(context, uri, 1280)
-    val url = uploadBytes("chats/${chat.id}/${UUID.randomUUID()}.jpg", bytes, "image/jpeg")
-    sendMessage(chat, mapOf("type" to "image", "text" to caption, "mediaUrl" to url, "replyTo" to reply?.toReplyMap()), previewOf("image", caption))
+    val file = Blobs.stage(bytes, "image/jpeg", "${UUID.randomUUID()}.jpg")
+    sendMessage(
+      chat,
+      mapOf("type" to "image", "text" to (if (viewOnce) "" else caption), "mediaUrl" to file.ref, "replyTo" to reply?.toReplyMap(), "viewOnce" to viewOnce),
+      if (viewOnce) previewOf("viewonce", "") else previewOf("image", caption), file,
+    )
   }
 
   suspend fun sendDocument(context: Context, chat: Chat, uri: Uri, reply: Message?) {
@@ -332,21 +426,22 @@ object Repo {
     val bytes = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
       context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: error("Couldn't read the file")
     }
-    val url = Blobs.put(bytes, info.mime, info.name)
+    val file = Blobs.stage(bytes, info.mime, info.name)
     sendMessage(
       chat,
       mapOf(
         "type" to "document", "text" to info.name, "fileName" to info.name, "fileSize" to info.size,
-        "mimeType" to info.mime, "mediaUrl" to url, "replyTo" to reply?.toReplyMap(),
+        "mimeType" to info.mime, "mediaUrl" to file.ref, "replyTo" to reply?.toReplyMap(),
       ),
       previewOf("document", info.name),
+      file,
     )
   }
 
   suspend fun sendVoice(chat: Chat, file: java.io.File, durationMs: Long, reply: Message?) {
-    val url = uploadBytes("chats/${chat.id}/${UUID.randomUUID()}.m4a", file.readBytes(), "audio/mp4")
-    file.delete()
-    sendMessage(chat, mapOf("type" to "voice", "mediaUrl" to url, "durationMs" to durationMs, "replyTo" to reply?.toReplyMap()), previewOf("voice", ""))
+    val bytes = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { file.readBytes().also { file.delete() } }
+    val staged = Blobs.stage(bytes, "audio/mp4", "${UUID.randomUUID()}.m4a")
+    sendMessage(chat, mapOf("type" to "voice", "mediaUrl" to staged.ref, "durationMs" to durationMs, "replyTo" to reply?.toReplyMap()), previewOf("voice", ""), staged)
   }
 
   fun sendLocation(chat: Chat, lat: Double, lng: Double, reply: Message?) {
@@ -465,4 +560,12 @@ object Repo {
   @Suppress("UNUSED_PARAMETER")
   suspend fun uploadBytes(path: String, bytes: ByteArray, contentType: String): String =
     Blobs.put(bytes, contentType, path.substringAfterLast('/'))
+}
+
+fun disappearLabel(ms: Long): String = when {
+  ms <= 0 -> "Off"
+  ms < 3600_000L -> "${ms / 60_000} minutes"
+  ms < 86_400_000L -> "${ms / 3600_000} hours"
+  ms == 86_400_000L -> "24 hours"
+  else -> "${ms / 86_400_000L} days"
 }

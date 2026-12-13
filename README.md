@@ -30,7 +30,7 @@ A WhatsApp-style messenger.
 | Google sign-in | Firebase Authentication |
 | Save every message, chat, status, call | Cloud Firestore (database) |
 | Photos, voice notes, documents | Also Firestore: each file is split into pieces of up to 700 KB (`blobs` collection) |
-| Notifications | A background service in the app keeps a live database connection (shows a quiet "Chat App is active" notification) |
+| Notifications | A free push server on Vercel (`push-server/`) sends Firebase Cloud Messaging pushes, so the app doesn't need to keep running. Optional: "Stay connected in background" in Settings keeps a live connection instead (with a permanent "Chat App is active" notification) |
 
 There is no server for you to run or keep online, and nothing to pay for a small group of users.
 Free-plan limits: 1 GB stored, 50,000 reads and 20,000 writes per day. Photos are compressed to about 200–400 KB;
@@ -93,7 +93,7 @@ You can also open the `android` folder in Android Studio and press Run.
 - **Background notifications**: on some phones (Xiaomi, Oppo, Vivo, Realme, Samsung) battery saving may stop the app in the background. In the app, open Settings → **Run in background** and allow it; on Xiaomi also enable *Autostart*.
 - **Optional paid upgrade**: on the Blaze plan you can also deploy `storage.rules` and the Cloud Functions in `firebase/functions` (server push that wakes the phone even when the app was swiped away): `cd functions; npm install; cd ..; firebase deploy --only storage,functions`.
 
-- **Calls across different networks**: calls connect directly between phones using free STUN servers. Some mobile networks block direct connections; for those, add a TURN server in `android/app/src/main/java/com/chatapp/messenger/call/CallManager.kt` (`ICE_SERVERS`), for example from metered.ca or a self-hosted coturn.
+- **Calls across different networks**: calls connect directly between phones using free STUN servers. Some mobile networks block direct connections; for those, add a TURN relay without changing code: set `CHATAPP_TURN_URLS` (comma separated, e.g. `turn:relay.example.com:3478`), `CHATAPP_TURN_USER` and `CHATAPP_TURN_PASS` in `android/gradle.properties`, or as a GitHub Actions variable (URLs) and secrets (user, password). The user name and password end up inside the APK, so use a relay account meant for this app only.
 - Group calls are not supported (1-to-1 only).
 - Because phone numbers are typed in and not verified, someone could enter a number that isn't theirs. Only share the app with people you trust.
 - Messages are protected by Firebase security rules and HTTPS, but they are **not end-to-end encrypted** like WhatsApp: whoever owns the Firebase project can read the database.

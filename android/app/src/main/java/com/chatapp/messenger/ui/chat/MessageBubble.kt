@@ -24,27 +24,24 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Shortcut
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -53,7 +50,6 @@ import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
@@ -63,24 +59,21 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
-import com.chatapp.messenger.data.Chat
-import com.chatapp.messenger.data.ContactBook
-import com.chatapp.messenger.data.LocalStore
 import com.chatapp.messenger.data.Message
 import com.chatapp.messenger.data.Repo
-import com.chatapp.messenger.data.User
 import com.chatapp.messenger.data.VoicePlayer
 import com.chatapp.messenger.data.previewOf
 import com.chatapp.messenger.ui.common.Ticks
-import com.chatapp.messenger.ui.common.deliveryOf
+import com.chatapp.messenger.ui.common.Delivery
 import com.chatapp.messenger.ui.common.formatDuration
 import com.chatapp.messenger.ui.common.formatSize
 import com.chatapp.messenger.ui.common.timeOf
 import com.chatapp.messenger.ui.theme.Brand
 import com.chatapp.messenger.ui.theme.LocalChatColors
 
-private val nameColors = listOf(0xFF1976F3, 0xFF0096C7, 0xFFE0457B, 0xFFE58E1A, 0xFF11A37F, 0xFFC2410C, 0xFF7C3AED, 0xFF0F766E).map { Color(it) }
+private val nameColors = listOf(0xFF1FA855, 0xFF35A5E0, 0xFFE542A3, 0xFFF79F1B, 0xFF7F66FF, 0xFFD3396D, 0xFF029D8B, 0xFFB4876E).map { Color(it) }
 private val urlRegex = Regex("""(https?://[^\s]+[^\s.,:;"')\]])|(www\.[^\s]+[^\s.,:;"')\]])""")
+private val mentionRegex = Regex("""(?<=^|\s)@[\p{L}\p{N}_.]+""")
 private val emojiOnly = Regex("""^(?:\p{So}|\p{Sk}|\p{Cs}|‍|️|\s){1,16}$""")
 
 fun nameColor(uid: String) = nameColors[(uid.hashCode() and 0x7fffffff) % nameColors.size]
@@ -90,19 +83,18 @@ fun SystemMessage(text: String, senderName: String) {
   Box(Modifier.fillMaxWidth().padding(vertical = 6.dp), contentAlignment = Alignment.Center) {
     Text(
       if (senderName.isNotBlank()) "$senderName $text" else text,
-      fontSize = 12.5.sp, color = LocalChatColors.current.muted, fontWeight = FontWeight.Medium,
-      modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(LocalChatColors.current.systemBubble).padding(horizontal = 14.dp, vertical = 6.dp),
+      fontSize = 12.5.sp, color = LocalChatColors.current.muted,
+      modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(LocalChatColors.current.systemBubble).padding(horizontal = 12.dp, vertical = 5.dp),
     )
   }
 }
 
 @Composable
 fun DayChip(label: String) {
-  Box(Modifier.fillMaxWidth().padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
+  Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
     Text(
-      label, fontSize = 12.sp, color = LocalChatColors.current.muted, fontWeight = FontWeight.SemiBold,
-      modifier = Modifier.shadow(1.dp, CircleShape).clip(CircleShape).background(LocalChatColors.current.bubbleIn)
-        .padding(horizontal = 14.dp, vertical = 5.dp),
+      label.uppercase(), fontSize = 12.sp, color = LocalChatColors.current.muted,
+      modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(LocalChatColors.current.bubbleIn).padding(horizontal = 12.dp, vertical = 5.dp),
     )
   }
 }
@@ -111,158 +103,142 @@ fun DayChip(label: String) {
 @Composable
 fun MessageBubble(
   m: Message,
-  chat: Chat,
-  users: Map<String, User>,
+  isGroup: Boolean,
+  senderName: String,
+  replySenderName: String,
+  delivery: Delivery,
   first: Boolean,
   highlight: String,
   selected: Boolean,
-  selectionMode: Boolean,
-  starred: Boolean,
-  focused: Boolean,
-  fontScale: Float,
-  onClick: () -> Unit,
   onLongPress: () -> Unit,
   onDoubleTap: () -> Unit,
   onQuoteClick: (String) -> Unit,
   onImageClick: (String) -> Unit,
+  onVote: (Int) -> Unit = {},
+  onViewOnce: () -> Unit = {},
 ) {
   val mine = m.senderId == Repo.uid
   val colors = LocalChatColors.current
   val context = LocalContext.current
-  val big = 20.dp
-  val small = 6.dp
   val shape = RoundedCornerShape(
-    topStart = if (!mine && first) small else big, topEnd = if (mine && first) small else big,
-    bottomStart = if (mine) big else big, bottomEnd = big,
+    topStart = if (!mine && first) 6.dp else 18.dp, topEnd = if (mine && first) 6.dp else 18.dp,
+    bottomStart = 18.dp, bottomEnd = 18.dp,
   )
-  val content = if (mine) colors.onBubbleOut else colors.onBubbleIn
-  val muted = if (mine) colors.mutedOnOut else colors.muted
-  val rowBg = when {
-    selected -> Brand.copy(alpha = 0.16f)
-    focused -> Brand.copy(alpha = 0.10f)
-    else -> Color.Transparent
-  }
-
-  Row(
-    Modifier.fillMaxWidth().background(rowBg)
-      .then(if (selectionMode) Modifier.clickable(onClick = onClick) else Modifier)
-      .padding(start = if (mine) 52.dp else 10.dp, end = if (mine) 10.dp else 52.dp, top = if (first) 6.dp else 1.5.dp, bottom = if (m.reactions.isNotEmpty()) 16.dp else 1.5.dp),
-    horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start,
-    verticalAlignment = Alignment.CenterVertically,
+  Box(
+    Modifier.fillMaxWidth()
+      .background(if (selected) Brand.copy(alpha = 0.18f) else Color.Transparent)
+      .padding(start = if (mine) 56.dp else 10.dp, end = if (mine) 10.dp else 56.dp, top = if (first) 6.dp else 1.dp, bottom = if (m.reactions.isNotEmpty()) 14.dp else 1.dp),
+    contentAlignment = if (mine) Alignment.CenterEnd else Alignment.CenterStart,
   ) {
-    if (selectionMode && !mine) {
-      SelectDot(selected); Spacer(Modifier.width(8.dp))
-    }
-    Box(Modifier.weight(1f, fill = false)) {
-      Box(
-        Modifier.widthIn(min = 84.dp, max = 320.dp)
-          .then(if (!mine) Modifier.shadow(0.6.dp, shape) else Modifier)
-          .clip(shape)
-          .then(if (mine) Modifier.background(colors.bubbleOut) else Modifier.background(colors.bubbleIn))
-          .combinedClickable(onClick = onClick, onLongClick = onLongPress, onDoubleClick = if (selectionMode) null else onDoubleTap),
+    Box {
+      Surface(
+        color = if (mine) colors.bubbleOut else colors.bubbleIn,
+        shape = shape, shadowElevation = if (mine) 0.dp else 1.dp,
+        modifier = Modifier.widthIn(min = 80.dp, max = 320.dp)
+          .combinedClickable(onClick = {}, onLongClick = onLongPress, onDoubleClick = onDoubleTap),
       ) {
-        CompositionLocalProvider(LocalContentColor provides content) {
-          Column(Modifier.width(IntrinsicSize.Max).padding(4.dp)) {
-            if (chat.isGroup && !mine && first) {
-              Text(
-                ContactBook.displayName(users[m.senderId]), color = nameColor(m.senderId), fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 3.dp),
-                maxLines = 1, overflow = TextOverflow.Ellipsis,
-              )
+        Column(Modifier.width(IntrinsicSize.Max).padding(4.dp)) {
+          if (isGroup && !mine && first) {
+            Text(
+              senderName, color = nameColor(m.senderId), fontSize = 13.sp,
+              fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 6.dp, end = 6.dp, top = 2.dp),
+              maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+          }
+          if (m.forwarded && !m.deletedForEveryone) Row(Modifier.padding(start = 6.dp, top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Default.Shortcut, null, tint = colors.muted, modifier = Modifier.size(14.dp))
+            Text(" Forwarded", fontSize = 12.sp, fontStyle = FontStyle.Italic, color = colors.muted)
+          }
+          m.replyTo?.takeIf { !m.deletedForEveryone }?.let { r ->
+            Row(
+              Modifier.fillMaxWidth().padding(2.dp).clip(RoundedCornerShape(6.dp))
+                .background(Color.Black.copy(alpha = 0.06f)).clickable { onQuoteClick(r.id) },
+            ) {
+              Box(Modifier.width(4.dp).height(48.dp).background(nameColor(r.senderId)))
+              Column(Modifier.padding(horizontal = 8.dp, vertical = 5.dp)) {
+                Text(replySenderName, color = nameColor(r.senderId), fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                Text(previewOf(r.type, r.text).ifBlank { "Message" }, fontSize = 13.sp, color = colors.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+              }
             }
-            if (m.forwarded && !m.deletedForEveryone) Row(Modifier.padding(start = 8.dp, top = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-              Icon(Icons.Default.Shortcut, null, tint = muted, modifier = Modifier.size(14.dp))
-              Text(" Forwarded", fontSize = 12.sp, fontStyle = FontStyle.Italic, color = muted)
+          }
+          val meta: @Composable (Color) -> Unit = { tint ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+              if (Repo.uid in m.starredBy && !m.deletedForEveryone) Text("★ ", fontSize = 11.sp, color = tint)
+              if (m.expiresAt > 0 && !m.deletedForEveryone) Text("⏱ ", fontSize = 10.sp, color = tint)
+              if (m.edited && !m.deletedForEveryone) Text("Edited ", fontSize = 11.sp, color = tint)
+              Text(timeOf(context, m.createdAt), fontSize = 11.sp, color = tint)
+              if (mine && !m.deletedForEveryone) {
+                Spacer(Modifier.width(3.dp))
+                Ticks(delivery, tint = tint)
+              }
             }
-            m.replyTo?.takeIf { !m.deletedForEveryone }?.let { r ->
+          }
+          when {
+            m.deletedForEveryone -> TextWithMeta(
+              AnnotatedString(if (mine) "🚫 You deleted this message" else "🚫 This message was deleted"),
+              italic = true, meta = meta,
+            )
+            m.type == "image" && m.viewOnce -> ViewOnceContent(m, mine, onViewOnce, meta)
+            m.type == "video" -> {
+              VideoContent(m, meta)
+              if (m.text.isNotBlank()) TextWithMeta(remember(m.text, highlight) { linkify(m.text, highlight) }, meta = meta)
+            }
+            m.type == "poll" -> PollContent(m, onVote, meta)
+            m.type == "image" -> {
+              Box {
+                AsyncImage(
+                  m.mediaUrl, "Photo", contentScale = ContentScale.Crop,
+                  modifier = Modifier.width(260.dp).heightIn(min = 120.dp, max = 330.dp).clip(RoundedCornerShape(8.dp)).clickable { onImageClick(m.mediaUrl) },
+                )
+                if (m.text.isBlank()) Box(Modifier.align(Alignment.BottomEnd).padding(6.dp).clip(RoundedCornerShape(8.dp)).background(Color.Black.copy(alpha = 0.35f)).padding(horizontal = 6.dp, vertical = 2.dp)) {
+                  meta(Color.White)
+                }
+              }
+              if (m.text.isNotBlank()) TextWithMeta(remember(m.text, highlight) { linkify(m.text, highlight) }, meta = meta)
+            }
+            m.type == "voice" -> VoiceContent(m, meta)
+            m.type == "document" -> {
               Row(
-                Modifier.fillMaxWidth().padding(2.dp).clip(RoundedCornerShape(12.dp))
-                  .background(if (mine) Color.White.copy(alpha = 0.16f) else Brand.copy(alpha = 0.07f)).clickable { onQuoteClick(r.id) },
+                Modifier.fillMaxWidth().padding(2.dp).clip(RoundedCornerShape(8.dp)).background(Color.Black.copy(alpha = 0.06f))
+                  .clickable { com.chatapp.messenger.data.Blobs.open(context, m.mediaUrl, m.fileName, m.mimeType) }
+                  .padding(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
               ) {
-                Box(Modifier.width(4.dp).height(50.dp).background(if (mine) Color.White else nameColor(r.senderId)))
-                Column(Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                Icon(Icons.AutoMirrored.Filled.InsertDriveFile, null, tint = Color(0xFF5E97F6), modifier = Modifier.size(34.dp))
+                Spacer(Modifier.width(8.dp))
+                Column(Modifier.weight(1f)) {
+                  Text(m.fileName.ifBlank { "Document" }, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                   Text(
-                    ContactBook.displayName(users[r.senderId]), color = if (mine) Color.White else nameColor(r.senderId),
-                    fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+                    formatSize(m.fileSize) + " · " + m.fileName.substringAfterLast('.', "file").uppercase(),
+                    fontSize = 12.sp, color = colors.muted,
                   )
-                  Text(previewOf(r.type, stripFormatting(r.text)).ifBlank { "Message" }, fontSize = 13.sp, color = muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
+              }
+              Box(Modifier.fillMaxWidth().padding(end = 4.dp, bottom = 2.dp), contentAlignment = Alignment.CenterEnd) { meta(colors.muted) }
+            }
+            m.type == "location" -> {
+              val open = {
+                runCatching {
+                  context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("geo:${m.lat},${m.lng}?q=${m.lat},${m.lng}(Shared location)")))
+                }
+              }
+              Box(
+                Modifier.width(260.dp).height(140.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFFDDE8D5)).clickable { open() },
+                contentAlignment = Alignment.Center,
+              ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                  Icon(Icons.Default.LocationOn, null, tint = Color(0xFFE53935), modifier = Modifier.size(44.dp))
+                  Text("%.5f, %.5f".format(m.lat, m.lng), fontSize = 12.sp, color = Color(0xFF3B4A54))
+                  Text("Tap to open in Maps", fontSize = 12.sp, color = Brand, fontWeight = FontWeight.Medium)
+                }
+                Box(Modifier.align(Alignment.BottomEnd).padding(6.dp)) { meta(Color(0xFF3B4A54)) }
               }
             }
-            val meta: @Composable (Color) -> Unit = { tint ->
-              Row(verticalAlignment = Alignment.CenterVertically) {
-                if (starred) Icon(Icons.Default.Star, "Starred", tint = tint, modifier = Modifier.size(12.dp).padding(end = 2.dp))
-                if (m.edited && !m.deletedForEveryone) Text("edited · ", fontSize = 11.sp, color = tint)
-                Text(timeOf(context, m.createdAt), fontSize = 11.sp, color = tint)
-                if (mine && !m.deletedForEveryone) {
-                  Spacer(Modifier.width(3.dp))
-                  Ticks(
-                    deliveryOf(chat, m.createdAt, m.pending), tint = tint,
-                    readTint = if (tint == Color.White) Color(0xFFB8F5E9) else colors.readOnOut,
-                  )
-                }
-              }
-            }
-            when {
-              m.deletedForEveryone -> TextWithMeta(
-                AnnotatedString(if (mine) "🚫 You deleted this message" else "🚫 This message was deleted"),
-                italic = true, scale = fontScale, muted = muted, meta = meta,
-              )
-              m.type == "image" -> {
-                Box {
-                  AsyncImage(
-                    m.mediaUrl, "Photo", contentScale = ContentScale.Crop,
-                    modifier = Modifier.width(260.dp).heightIn(min = 120.dp, max = 330.dp).clip(RoundedCornerShape(16.dp)).clickable { onImageClick(m.mediaUrl) },
-                  )
-                  if (m.text.isBlank()) Box(Modifier.align(Alignment.BottomEnd).padding(8.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.4f)).padding(horizontal = 8.dp, vertical = 2.dp)) {
-                    meta(Color.White)
-                  }
-                }
-                if (m.text.isNotBlank()) TextWithMeta(formatMessage(m.text, highlight, mine), scale = fontScale, muted = muted, meta = meta)
-              }
-              m.type == "voice" -> VoiceContent(m, mine, muted, meta)
-              m.type == "document" -> {
-                Row(
-                  Modifier.fillMaxWidth().padding(2.dp).clip(RoundedCornerShape(14.dp))
-                    .background(if (mine) Color.White.copy(alpha = 0.16f) else Brand.copy(alpha = 0.07f))
-                    .clickable { com.chatapp.messenger.data.Blobs.open(context, m.mediaUrl, m.fileName, m.mimeType) }
-                    .padding(10.dp),
-                  verticalAlignment = Alignment.CenterVertically,
-                ) {
-                  Box(
-                    Modifier.size(42.dp).clip(RoundedCornerShape(12.dp)).background(if (mine) Color.White.copy(alpha = 0.22f) else Brand.copy(alpha = 0.14f)),
-                    contentAlignment = Alignment.Center,
-                  ) { Icon(Icons.AutoMirrored.Filled.InsertDriveFile, null, tint = if (mine) Color.White else Brand, modifier = Modifier.size(24.dp)) }
-                  Spacer(Modifier.width(10.dp))
-                  Column(Modifier.weight(1f)) {
-                    Text(m.fileName.ifBlank { "Document" }, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(formatSize(m.fileSize) + " · " + m.fileName.substringAfterLast('.', "file").uppercase(), fontSize = 12.sp, color = muted)
-                  }
-                }
-                Box(Modifier.fillMaxWidth().padding(end = 6.dp, bottom = 2.dp, top = 2.dp), contentAlignment = Alignment.CenterEnd) { meta(muted) }
-              }
-              m.type == "location" -> {
-                val open = {
-                  runCatching {
-                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("geo:${m.lat},${m.lng}?q=${m.lat},${m.lng}(Shared location)")))
-                  }
-                }
-                Box(
-                  Modifier.width(260.dp).height(140.dp).clip(RoundedCornerShape(16.dp)).background(Color(0xFFE3E8F4)).clickable { open() },
-                  contentAlignment = Alignment.Center,
-                ) {
-                  Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(Icons.Default.LocationOn, null, tint = Color(0xFFFF4D6D), modifier = Modifier.size(44.dp))
-                    Text("%.5f, %.5f".format(m.lat, m.lng), fontSize = 12.sp, color = Color(0xFF3B3F55))
-                    Text("Open in Maps", fontSize = 12.sp, color = Brand, fontWeight = FontWeight.SemiBold)
-                  }
-                  Box(Modifier.align(Alignment.BottomEnd).padding(6.dp)) { meta(Color(0xFF3B3F55)) }
-                }
-              }
-              else -> {
-                val bigEmoji = emojiOnly.matches(m.text) && m.text.isNotBlank()
-                TextWithMeta(formatMessage(m.text, highlight, mine), big = bigEmoji, scale = fontScale, muted = muted, meta = meta)
-              }
+            else -> {
+              // Remembered: the link and emoji checks used to run again on every redraw of every bubble.
+              val big = remember(m.text) { emojiOnly.matches(m.text) && m.text.isNotBlank() }
+              val styled = remember(m.text, highlight) { linkify(m.text, highlight) }
+              TextWithMeta(styled, big = big, meta = meta)
             }
           }
         }
@@ -270,125 +246,71 @@ fun MessageBubble(
       if (m.reactions.isNotEmpty() && !m.deletedForEveryone) {
         val counts = m.reactions.values.groupingBy { it }.eachCount()
         Row(
-          Modifier.align(if (mine) Alignment.BottomEnd else Alignment.BottomStart).offset(x = if (mine) (-10).dp else 10.dp, y = 18.dp)
-            .shadow(2.dp, CircleShape).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHigh)
-            .padding(horizontal = 7.dp, vertical = 2.dp),
+          Modifier.align(if (mine) Alignment.BottomEnd else Alignment.BottomStart).offset(x = if (mine) (-8).dp else 8.dp, y = 16.dp)
+            .clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 6.dp, vertical = 1.dp),
           horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically,
         ) {
           counts.entries.take(3).forEach { Text(it.key, fontSize = 13.sp) }
-          if (m.reactions.size > 1) Text("${m.reactions.size}", fontSize = 11.sp, color = colors.muted, fontWeight = FontWeight.SemiBold)
+          if (m.reactions.size > 1) Text("${m.reactions.size}", fontSize = 11.sp, color = colors.muted)
         }
       }
     }
-    if (selectionMode && mine) {
-      Spacer(Modifier.width(8.dp)); SelectDot(selected)
-    }
   }
-}
-
-@Composable
-private fun SelectDot(selected: Boolean) {
-  if (selected) Icon(Icons.Default.CheckCircle, "Selected", tint = Brand, modifier = Modifier.size(22.dp))
-  else Box(Modifier.size(22.dp).clip(CircleShape).background(LocalChatColors.current.muted.copy(alpha = 0.25f)))
 }
 
 /** Text with the time+ticks tucked into the last line's bottom-right corner. */
 @Composable
-private fun TextWithMeta(
-  text: AnnotatedString,
-  italic: Boolean = false,
-  big: Boolean = false,
-  scale: Float = 1f,
-  muted: Color,
-  meta: @Composable (Color) -> Unit,
-) {
-  Box(Modifier.padding(start = 8.dp, end = 6.dp, top = 3.dp, bottom = 3.dp)) {
+private fun TextWithMeta(text: AnnotatedString, italic: Boolean = false, big: Boolean = false, meta: @Composable (Color) -> Unit) {
+  val colors = LocalChatColors.current
+  Box(Modifier.padding(start = 6.dp, end = 4.dp, top = 2.dp, bottom = 2.dp)) {
     Text(
       buildAnnotatedString {
         append(text)
         // Invisible spacer that reserves room for the time on the last line.
-        withStyle(SpanStyle(color = Color.Transparent, fontSize = 11.sp)) { append(" ".repeat(if (big) 2 else 20)) }
+        withStyle(SpanStyle(color = Color.Transparent, fontSize = 11.sp)) { append(" ".repeat(if (big) 2 else 18)) }
       },
-      fontSize = if (big) 38.sp else (15.5f * scale).sp, lineHeight = if (big) 46.sp else (21.5f * scale).sp,
+      fontSize = if (big) 38.sp else 15.5.sp, lineHeight = if (big) 46.sp else 21.sp,
       fontStyle = if (italic) FontStyle.Italic else FontStyle.Normal,
-      color = if (italic) muted else LocalContentColor.current,
+      color = if (italic) colors.muted else MaterialTheme.colorScheme.onSurface,
       modifier = Modifier.padding(bottom = if (big) 12.dp else 0.dp),
     )
-    Box(Modifier.align(Alignment.BottomEnd).offset(y = 3.dp)) { meta(muted) }
+    Box(Modifier.align(Alignment.BottomEnd).offset(y = 3.dp)) { meta(colors.muted) }
   }
 }
 
 @Composable
-private fun VoiceContent(m: Message, mine: Boolean, muted: Color, meta: @Composable (Color) -> Unit) {
+private fun VoiceContent(m: Message, meta: @Composable (Color) -> Unit) {
   val st by VoicePlayer.state.collectAsState()
   val active = st.url == m.mediaUrl
   val progress = if (active && st.durationMs > 0) st.positionMs.toFloat() / st.durationMs else 0f
-  val accent = if (mine) Color.White else Brand
-  Column(Modifier.width(250.dp).padding(start = 2.dp, end = 8.dp, top = 4.dp)) {
+  Column(Modifier.width(250.dp).padding(start = 2.dp, end = 6.dp, top = 2.dp)) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-      Box(
-        Modifier.size(42.dp).clip(CircleShape).background(if (mine) Color.White.copy(alpha = 0.22f) else Brand.copy(alpha = 0.12f))
-          .clickable { VoicePlayer.toggle(m.mediaUrl) },
-        contentAlignment = Alignment.Center,
-      ) {
-        if (active && !st.playing && st.durationMs == 0) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = accent)
-        else Icon(if (active && st.playing) Icons.Default.Pause else Icons.Default.PlayArrow, "Play", tint = accent, modifier = Modifier.size(26.dp))
+      IconButton({ VoicePlayer.toggle(m.mediaUrl) }) {
+        if (active && !st.playing && st.durationMs == 0) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+        else Icon(if (active && st.playing) Icons.Default.Pause else Icons.Default.PlayArrow, "Play", tint = LocalChatColors.current.muted, modifier = Modifier.size(34.dp))
       }
-      Spacer(Modifier.width(10.dp))
-      Waveform(seed = m.id, progress = progress, played = accent, rest = muted.copy(alpha = 0.45f), modifier = Modifier.weight(1f))
+      Column(Modifier.weight(1f)) {
+        LinearProgressIndicator(
+          progress = { progress }, color = Brand, trackColor = LocalChatColors.current.muted.copy(alpha = 0.3f),
+          modifier = Modifier.fillMaxWidth().height(4.dp).clip(CircleShape),
+        )
+      }
     }
-    Row(Modifier.fillMaxWidth().padding(start = 52.dp, top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(start = 48.dp), verticalAlignment = Alignment.CenterVertically) {
       Text(
         formatDuration(if (active && st.positionMs > 0) st.positionMs.toLong() else m.durationMs),
-        fontSize = 11.sp, color = muted, modifier = Modifier.weight(1f),
+        fontSize = 11.sp, color = LocalChatColors.current.muted, modifier = Modifier.weight(1f),
       )
-      meta(muted)
+      meta(LocalChatColors.current.muted)
     }
   }
 }
 
-/** Decorative waveform bars (stable per message) that fill as the voice note plays. */
-@Composable
-private fun Waveform(seed: String, progress: Float, played: Color, rest: Color, modifier: Modifier = Modifier) {
-  val bars = 28
-  val heights = androidx.compose.runtime.remember(seed) {
-    val rnd = java.util.Random(seed.hashCode().toLong())
-    List(bars) { 0.25f + rnd.nextFloat() * 0.75f }
-  }
-  Row(modifier.height(28.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-    heights.forEachIndexed { i, h ->
-      Box(
-        Modifier.width(3.dp).height((28 * h).dp).clip(CircleShape)
-          .background(if (i.toFloat() / bars < progress) played else rest)
-      )
-    }
-  }
-}
-
-// ---------------- rich text ----------------
-
-private data class Fmt(val regex: Regex, val style: SpanStyle)
-
-private val formats = listOf(
-  Fmt(Regex("""(?<![\w*])\*(?!\s)([^*\n]+?)(?<!\s)\*(?![\w*])"""), SpanStyle(fontWeight = FontWeight.Bold)),
-  Fmt(Regex("""(?<![\w_])_(?!\s)([^_\n]+?)(?<!\s)_(?![\w_])"""), SpanStyle(fontStyle = FontStyle.Italic)),
-  Fmt(Regex("""(?<![\w~])~(?!\s)([^~\n]+?)(?<!\s)~(?![\w~])"""), SpanStyle(textDecoration = TextDecoration.LineThrough)),
-  Fmt(Regex("""`([^`\n]+)`"""), SpanStyle(fontFamily = FontFamily.Monospace, background = Color(0x22888888))),
-)
-
-/** Removes the *bold* / _italic_ / ~strike~ / `code` markers, for previews. */
-fun stripFormatting(text: String): String {
-  var out = text
-  formats.forEach { f -> out = f.regex.replace(out) { it.groupValues[1] } }
-  return out
-}
-
-/** WhatsApp-style formatting, clickable links and search highlighting. */
-fun formatMessage(text: String, highlight: String, onBrand: Boolean): AnnotatedString = buildAnnotatedString {
-  val linkStyle = TextLinkStyles(
-    SpanStyle(color = if (onBrand) Color.White else Color(0xFF4F6BFF), textDecoration = TextDecoration.Underline, fontWeight = FontWeight.Medium)
-  )
-  fun plain(s: String) {
+/** Clickable links plus search highlighting. */
+fun linkify(text: String, highlight: String): AnnotatedString = buildAnnotatedString {
+  var last = 0
+  val linkStyle = TextLinkStyles(SpanStyle(color = Color(0xFF027EB5), textDecoration = TextDecoration.Underline))
+  fun searchable(s: String) {
     if (highlight.isBlank()) { append(s); return }
     var i = 0
     val lower = s.lowercase()
@@ -397,35 +319,26 @@ fun formatMessage(text: String, highlight: String, onBrand: Boolean): AnnotatedS
       val j = lower.indexOf(q, i)
       if (j < 0) break
       append(s.substring(i, j))
-      withStyle(SpanStyle(background = Color(0xFFFFE066), color = Color.Black)) { append(s.substring(j, j + q.length)) }
+      withStyle(SpanStyle(background = Color(0xFFFFE58F), color = Color.Black)) { append(s.substring(j, j + q.length)) }
       i = j + q.length
     }
     append(s.substring(i))
   }
-  fun linked(s: String) {
-    var last = 0
-    for (match in urlRegex.findAll(s)) {
-      plain(s.substring(last, match.range.first))
-      val url = match.value.let { if (it.startsWith("http")) it else "https://$it" }
-      withLink(LinkAnnotation.Url(url, linkStyle)) { append(match.value) }
-      last = match.range.last + 1
+  // @mentions are shown in bold accent colour.
+  fun plain(s: String) {
+    var at = 0
+    for (mm in mentionRegex.findAll(s)) {
+      searchable(s.substring(at, mm.range.first))
+      withStyle(SpanStyle(color = Color(0xFF1976F3), fontWeight = FontWeight.SemiBold)) { append(mm.value) }
+      at = mm.range.last + 1
     }
-    plain(s.substring(last))
+    searchable(s.substring(at))
   }
-  fun styled(s: String) {
-    var pos = 0
-    while (pos < s.length) {
-      // Earliest formatting span from here on.
-      val hit = formats.mapNotNull { f -> f.regex.find(s, pos)?.let { f to it } }.minByOrNull { it.second.range.first }
-      if (hit == null) { linked(s.substring(pos)); break }
-      val (f, mr) = hit
-      linked(s.substring(pos, mr.range.first))
-      withStyle(f.style) { styled(mr.groupValues[1]) }
-      pos = mr.range.last + 1
-    }
+  for (match in urlRegex.findAll(text)) {
+    plain(text.substring(last, match.range.first))
+    val url = match.value.let { if (it.startsWith("http")) it else "https://$it" }
+    withLink(LinkAnnotation.Url(url, linkStyle)) { append(match.value) }
+    last = match.range.last + 1
   }
-  styled(text)
+  plain(text.substring(last))
 }
-
-/** Kept for callers that only need links + highlight. */
-fun linkify(text: String, highlight: String): AnnotatedString = formatMessage(text, highlight, onBrand = false)

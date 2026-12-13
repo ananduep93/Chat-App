@@ -11,6 +11,11 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -34,19 +39,13 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 import androidx.navigation.compose.NavHost
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
-import androidx.navigation.NavType
-import androidx.navigation.navArgument
-import android.app.KeyguardManager
-import android.hardware.biometrics.BiometricManager
-import android.hardware.biometrics.BiometricPrompt
-import android.os.CancellationSignal
-import android.view.WindowManager
-import androidx.compose.foundation.layout.Box
-import com.chatapp.messenger.data.LocalStore
-import com.chatapp.messenger.ui.home.StarredScreen
-import com.chatapp.messenger.ui.home.LockScreen
 import com.chatapp.messenger.data.ContactBook
 import com.chatapp.messenger.data.Prefs
 import com.chatapp.messenger.data.Repo
@@ -66,20 +65,13 @@ import com.chatapp.messenger.ui.theme.ChatTheme
 /** Something shared into the app from another app (text or an image). */
 data class SharedContent(val text: String?, val image: Uri?)
 
-class MainActivity : ComponentActivity() {
+class MainActivity : androidx.fragment.app.FragmentActivity() {
   companion object {
     const val EXTRA_CHAT_ID = "chatId"
   }
 
   private val pendingChat = mutableStateOf<String?>(null)
   val pendingShare = mutableStateOf<SharedContent?>(null)
-
-  // ----- app lock -----
-  private val locked = mutableStateOf(false)
-  private var backgroundedAt = 0L
-  private val confirmCredential = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-    if (it.resultCode == RESULT_OK) locked.value = false
-  }
 
   private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
     if (it[Manifest.permission.READ_CONTACTS] == true) lifecycleScope.launch { ContactBook.refresh(this@MainActivity) }
@@ -90,73 +82,30 @@ class MainActivity : ComponentActivity() {
     enableEdgeToEdge()
     readIntent(intent)
     val configured = Repo.isConfigured(this)
-    if (LocalStore.appLock.value && savedInstanceState == null) locked.value = true
-    lifecycleScope.launch {
-      kotlinx.coroutines.flow.combine(LocalStore.screenSecurity, LocalStore.appLock) { a, b -> a to b }.collect { (secure, lock) ->
-        if (secure) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE) else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        // Hide the chat list from the recent-apps preview while the app lock is on.
-        if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(!lock)
-      }
-    }
     setContent {
       val theme by Prefs.theme.collectAsState()
-      val isLocked by locked
-      ChatTheme(theme) {
-        // Status / navigation bar icons follow the app's theme, not just the phone's.
-        val dark = com.chatapp.messenger.ui.theme.LocalChatColors.current.dark
-        androidx.compose.runtime.SideEffect {
-          androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).apply {
-            isAppearanceLightStatusBars = !dark
-            isAppearanceLightNavigationBars = !dark
-          }
-        }
+      val accent by Prefs.accent.collectAsState()
+      ChatTheme(theme, accent) {
         Surface(color = MaterialTheme.colorScheme.background) {
-          if (!configured) SetupNeededScreen() else Box(Modifier.fillMaxSize()) {
+          if (!configured) SetupNeededScreen() else androidx.compose.foundation.layout.Box {
             AppNav()
-            if (isLocked) LockScreen(onUnlock = { authenticate() })
+            com.chatapp.messenger.update.UpdatePrompt()
+            val locked by com.chatapp.messenger.security.AppLock.locked.collectAsState()
+            if (locked) LockScreen { com.chatapp.messenger.security.AppLock.unlock(this@MainActivity) }
           }
         }
       }
     }
-  }
-
-  override fun onStop() {
-    super.onStop()
-    if (!isChangingConfigurations) backgroundedAt = System.currentTimeMillis()
   }
 
   override fun onStart() {
     super.onStart()
-    if (!LocalStore.appLock.value || backgroundedAt == 0L) return
-    // "Immediately" still allows 5 s, so taking a photo or picking a file doesn't lock the app.
-    val grace = maxOf(5, LocalStore.lockAfter.value) * 1000L
-    if (System.currentTimeMillis() - backgroundedAt >= grace) locked.value = true
+    com.chatapp.messenger.security.AppLock.onForeground()
   }
 
-  /** Fingerprint / face / screen lock, using the system prompt. */
-  @Suppress("DEPRECATION")
-  fun authenticate() {
-    val keyguard = getSystemService(KeyguardManager::class.java)
-    if (!keyguard.isDeviceSecure) {
-      // The phone has no screen lock any more, so there's nothing to check against.
-      LocalStore.setAppLock(false); locked.value = false; return
-    }
-    val callback = object : BiometricPrompt.AuthenticationCallback() {
-      override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult?) { locked.value = false }
-    }
-    when {
-      Build.VERSION.SDK_INT >= 30 -> BiometricPrompt.Builder(this)
-        .setTitle("Unlock Chat App")
-        .setSubtitle("Use your fingerprint, face or screen lock")
-        .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL)
-        .build().authenticate(CancellationSignal(), mainExecutor, callback)
-      Build.VERSION.SDK_INT == 29 -> BiometricPrompt.Builder(this)
-        .setTitle("Unlock Chat App")
-        .setDeviceCredentialAllowed(true)
-        .build().authenticate(CancellationSignal(), mainExecutor, callback)
-      else -> keyguard.createConfirmDeviceCredentialIntent("Unlock Chat App", null)
-        ?.let { confirmCredential.launch(it) } ?: run { locked.value = false }
-    }
+  override fun onStop() {
+    super.onStop()
+    if (!isChangingConfigurations) com.chatapp.messenger.security.AppLock.onBackground()
   }
 
   override fun onNewIntent(intent: Intent) {
@@ -192,7 +141,13 @@ class MainActivity : ComponentActivity() {
   private fun AppNav() {
     val nav = rememberNavController()
     val start = if (Repo.auth.currentUser == null) "login" else "home"
-    NavHost(nav, startDestination = start) {
+    NavHost(
+      nav, startDestination = start,
+      enterTransition = { slideInHorizontally(tween(280)) { it / 5 } + fadeIn(tween(220)) },
+      exitTransition = { slideOutHorizontally(tween(280)) { -it / 10 } + fadeOut(tween(200)) },
+      popEnterTransition = { slideInHorizontally(tween(280)) { -it / 10 } + fadeIn(tween(220)) },
+      popExitTransition = { slideOutHorizontally(tween(280)) { it / 5 } + fadeOut(tween(200)) },
+    ) {
       composable("login") {
         LoginScreen(onDone = {
           nav.navigate("home") { popUpTo("login") { inclusive = true } }
@@ -208,18 +163,17 @@ class MainActivity : ComponentActivity() {
         val share by pendingShare
         LaunchedEffect(share) { if (share != null) nav.navigate("share") }
       }
-      composable(
-        "chat/{id}?focus={focus}",
-        arguments = listOf(navArgument("focus") { type = NavType.StringType; nullable = true; defaultValue = null }),
-      ) { ChatScreen(nav, it.arguments?.getString("id").orEmpty(), it.arguments?.getString("focus")) }
-      composable(
-        "starred?chat={chat}",
-        arguments = listOf(navArgument("chat") { type = NavType.StringType; nullable = true; defaultValue = null }),
-      ) { StarredScreen(nav, it.arguments?.getString("chat")) }
+      composable("chat/{id}") { ChatScreen(nav, it.arguments?.getString("id").orEmpty()) }
       composable("info/{id}") { ChatInfoScreen(nav, it.arguments?.getString("id").orEmpty()) }
       composable("contacts/{mode}") { ContactsScreen(nav, it.arguments?.getString("mode") ?: "chat") }
       composable("newgroup") { NewGroupScreen(nav) }
       composable("settings") { SettingsScreen(nav, onSignedOut = { relaunch() }) }
+      composable("broadcasts") { com.chatapp.messenger.ui.chat.BroadcastListsScreen(nav) }
+      composable("broadcastnew") { com.chatapp.messenger.ui.chat.NewBroadcastScreen(nav) }
+      composable("broadcast/{id}") { com.chatapp.messenger.ui.chat.BroadcastSendScreen(nav, it.arguments?.getString("id").orEmpty()) }
+      composable("starred") { com.chatapp.messenger.ui.chat.StarredScreen(nav) }
+      composable("starred/{id}") { com.chatapp.messenger.ui.chat.StarredScreen(nav, it.arguments?.getString("id")) }
+      composable("settings/notifications") { com.chatapp.messenger.ui.settings.NotificationSettingsScreen(nav) }
       composable("status/new") { StatusComposerScreen(nav) }
       composable("status/{uid}") { StatusViewerScreen(nav, it.arguments?.getString("uid").orEmpty()) }
       composable("share") {
@@ -252,5 +206,26 @@ private fun SetupNeededScreen() {
         "Full steps are in the project's README.",
       style = MaterialTheme.typography.bodyLarge,
     )
+  }
+}
+
+@Composable
+private fun LockScreen(onUnlock: () -> Unit) {
+  LaunchedEffect(Unit) { onUnlock() }
+  androidx.compose.foundation.layout.Box(
+    Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
+      .pointerInput(Unit) { detectTapGestures { } },
+    contentAlignment = Alignment.Center,
+  ) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+      androidx.compose.material3.Icon(
+        androidx.compose.material.icons.Icons.Default.Lock, null,
+        tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(64.dp),
+      )
+      Spacer(Modifier.height(16.dp))
+      Text("Chat App is locked", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleLarge)
+      Spacer(Modifier.height(20.dp))
+      androidx.compose.material3.Button(onUnlock) { Text("Unlock") }
+    }
   }
 }

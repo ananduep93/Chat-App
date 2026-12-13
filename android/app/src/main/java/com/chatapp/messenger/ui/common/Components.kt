@@ -18,7 +18,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -33,28 +32,14 @@ import com.chatapp.messenger.data.Repo
 import com.chatapp.messenger.data.User
 import com.chatapp.messenger.ui.theme.LocalChatColors
 import com.chatapp.messenger.ui.theme.ReadBlue
-import com.chatapp.messenger.ui.theme.Brand
-import com.chatapp.messenger.ui.theme.BrandGradient
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.padding
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
-import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
-private val avatarGradients = listOf(
-  0xFF1976F3 to 0xFF7DBBFF, 0xFF00B4DB to 0xFF0083B0, 0xFFFF5E9C to 0xFFFF9A8B, 0xFFF7971E to 0xFFFFD200,
-  0xFF11998E to 0xFF38EF7D, 0xFFFC466B to 0xFF3F5EFB, 0xFF8E2DE2 to 0xFF4A00E0, 0xFF00D1B2 to 0xFF1976F3,
-).map { (a, b) -> Brush.linearGradient(listOf(Color(a), Color(b))) }
-private val groupGradient = Brush.linearGradient(listOf(Color(0xFF7F7FD5), Color(0xFF86A8E7)))
+private val avatarColors = listOf(
+  0xFF1976F3, 0xFF0EA5E9, 0xFFEC4899, 0xFFF59E0B, 0xFF00B8A9, 0xFF14B8A6, 0xFFEF4444, 0xFF22C55E,
+).map { Color(it) }
 
 @Composable
 fun Avatar(url: String?, name: String, size: Dp, modifier: Modifier = Modifier, group: Boolean = false) {
@@ -62,8 +47,14 @@ fun Avatar(url: String?, name: String, size: Dp, modifier: Modifier = Modifier, 
     if (!url.isNullOrBlank()) {
       AsyncImage(model = url, contentDescription = name, contentScale = ContentScale.Crop, modifier = Modifier.size(size))
     } else {
-      val bg = if (name.isBlank()) groupGradient else avatarGradients[(name.hashCode() and 0x7fffffff) % avatarGradients.size]
-      Box(Modifier.size(size).background(if (group) groupGradient else bg), contentAlignment = Alignment.Center) {
+      val bg = if (name.isBlank()) Color(0xFF8696A0) else avatarColors[(name.hashCode() and 0x7fffffff) % avatarColors.size]
+      val base = if (group) Color(0xFF64748B) else bg
+      Box(
+        Modifier.size(size).background(
+          androidx.compose.ui.graphics.Brush.linearGradient(listOf(base, androidx.compose.ui.graphics.lerp(base, Color.White, 0.28f)))
+        ),
+        contentAlignment = Alignment.Center,
+      ) {
         val letters = name.split(" ").filter { it.isNotBlank() && it[0].isLetter() }.take(2).joinToString("") { it.take(1).uppercase() }
         if (group || letters.isEmpty()) {
           Icon(if (group) Icons.Default.Group else Icons.Default.Person, null, tint = Color.White, modifier = Modifier.size(size * 0.6f))
@@ -90,13 +81,13 @@ fun chatTitle(chat: Chat, users: Map<String, User>): String =
 enum class Delivery { Pending, Sent, Delivered, Read }
 
 @Composable
-fun Ticks(state: Delivery, modifier: Modifier = Modifier, tint: Color = LocalChatColors.current.muted, readTint: Color = ReadBlue) {
+fun Ticks(state: Delivery, modifier: Modifier = Modifier, tint: Color = LocalChatColors.current.muted) {
   val size = Modifier.size(16.dp)
   when (state) {
     Delivery.Pending -> Icon(Icons.Default.AccessTime, "Sending", tint = tint, modifier = modifier.then(Modifier.size(13.dp)))
     Delivery.Sent -> Icon(Icons.Default.Done, "Sent", tint = tint, modifier = modifier.then(size))
     Delivery.Delivered -> Icon(Icons.Default.DoneAll, "Delivered", tint = tint, modifier = modifier.then(size))
-    Delivery.Read -> Icon(Icons.Default.DoneAll, "Read", tint = readTint, modifier = modifier.then(size))
+    Delivery.Read -> Icon(Icons.Default.DoneAll, "Read", tint = ReadBlue, modifier = modifier.then(size))
   }
 }
 
@@ -159,108 +150,3 @@ fun formatSize(bytes: Long): String = when {
 
 @Composable
 fun rememberContext(): Context = LocalContext.current
-
-// ---------- swipe gestures ----------
-
-/** One side of a [SwipeRow]: what to show while dragging and what happens past the threshold. */
-class SwipeSpec(val icon: androidx.compose.ui.graphics.vector.ImageVector, val label: String, val color: Color, val action: () -> Unit)
-
-/**
- * Row that can be dragged sideways to trigger an action (swipe to reply / archive / pin).
- * [start] is revealed when dragging right, [end] when dragging left. The row springs back afterwards.
- */
-@Composable
-fun SwipeRow(
-  modifier: Modifier = Modifier,
-  start: SwipeSpec? = null,
-  end: SwipeSpec? = null,
-  threshold: Dp = 72.dp,
-  fullBackground: Boolean = false,
-  content: @Composable () -> Unit,
-) {
-  val scope = androidx.compose.runtime.rememberCoroutineScope()
-  val offset = androidx.compose.runtime.remember { androidx.compose.animation.core.Animatable(0f) }
-  val density = androidx.compose.ui.platform.LocalDensity.current
-  val limit = with(density) { threshold.toPx() }
-  val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
-  val startState = androidx.compose.runtime.rememberUpdatedState(start)
-  val endState = androidx.compose.runtime.rememberUpdatedState(end)
-  var armed by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
-
-  Box(modifier) {
-    val v = offset.value
-    val spec = if (v > 0) start else if (v < 0) end else null
-    if (spec != null) {
-      val progress = (kotlin.math.abs(v) / limit).coerceIn(0f, 1f)
-      Box(
-        Modifier.matchParentSize()
-          .then(if (fullBackground) Modifier.background(spec.color.copy(alpha = 0.18f + 0.6f * progress)) else Modifier)
-          .padding(horizontal = 22.dp),
-        contentAlignment = if (v > 0) Alignment.CenterStart else Alignment.CenterEnd,
-      ) {
-        Box(
-          Modifier.size(36.dp).graphicsLayerScale(0.6f + 0.4f * progress).clip(CircleShape)
-            .background(if (fullBackground) Color.White.copy(alpha = 0.25f) else spec.color.copy(alpha = 0.15f + 0.85f * progress)),
-          contentAlignment = Alignment.Center,
-        ) { Icon(spec.icon, spec.label, tint = Color.White, modifier = Modifier.size(20.dp)) }
-      }
-    }
-    Box(
-      Modifier
-        .offset { androidx.compose.ui.unit.IntOffset(offset.value.toInt(), 0) }
-        .pointerInput(Unit) {
-          detectHorizontalDragGestures(
-            onDragEnd = {
-              val value = offset.value
-              val s = if (value > 0) startState.value else endState.value
-              if (kotlin.math.abs(value) >= limit) s?.action?.invoke()
-              armed = false
-              scope.launch { offset.animateTo(0f, androidx.compose.animation.core.spring(dampingRatio = 0.7f)) }
-            },
-            onDragCancel = { armed = false; scope.launch { offset.animateTo(0f) } },
-          ) { change, drag ->
-            val next = offset.value + drag
-            val allowed = when {
-              next > 0 && startState.value == null -> 0f
-              next < 0 && endState.value == null -> 0f
-              else -> next.coerceIn(-limit * 1.6f, limit * 1.6f)
-            }
-            if (allowed != offset.value) change.consume()
-            val nowArmed = kotlin.math.abs(allowed) >= limit
-            if (nowArmed && !armed) haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
-            armed = nowArmed
-            scope.launch { offset.snapTo(allowed) }
-          }
-        },
-    ) { content() }
-  }
-}
-
-private fun Modifier.graphicsLayerScale(scale: Float) = this.graphicsLayer(scaleX = scale, scaleY = scale)
-
-/** Circular button filled with the brand gradient. */
-@Composable
-fun GradientCircleButton(
-  icon: androidx.compose.ui.graphics.vector.ImageVector,
-  description: String,
-  modifier: Modifier = Modifier,
-  size: Dp = 50.dp,
-  onClick: () -> Unit,
-) {
-  Box(
-    modifier.size(size).shadow(6.dp, CircleShape, ambientColor = Brand, spotColor = Brand).clip(CircleShape)
-      .background(BrandGradient).clickable(onClick = onClick),
-    contentAlignment = Alignment.Center,
-  ) { Icon(icon, description, tint = Color.White) }
-}
-
-/** Small rounded counter badge in the brand colour. */
-@Composable
-fun CountBadge(count: Int, muted: Boolean = false, modifier: Modifier = Modifier) {
-  Box(
-    modifier.clip(CircleShape)
-      .background(if (muted) Brush.linearGradient(listOf(LocalChatColors.current.muted, LocalChatColors.current.muted)) else BrandGradient)
-      .padding(horizontal = 7.dp, vertical = 2.dp),
-    contentAlignment = Alignment.Center,
-  ) { Text(if (count > 99) "99+" else "$count", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
-}

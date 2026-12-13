@@ -10,6 +10,7 @@ import coil3.fetch.SourceFetchResult
 import coil3.request.Options
 import com.google.firebase.firestore.Blob
 import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.WriteBatch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -42,32 +43,51 @@ object Blobs {
 
   fun init(context: Context) { app = context.applicationContext }
 
+  internal fun toast(text: String) {
+    if (::app.isInitialized) android.widget.Toast.makeText(app, text, android.widget.Toast.LENGTH_LONG).show()
+  }
+
   fun isBlob(ref: String?) = ref?.startsWith(SCHEME) == true
   private fun idOf(ref: String) = ref.removePrefix(SCHEME)
   private fun col() = Repo.db.collection("blobs")
   private fun cacheFile(id: String) = File(File(app.cacheDir, "blobs").apply { mkdirs() }, id)
 
-  /** Saves bytes to the database and returns a reference like "fs://abc123". */
-  suspend fun put(bytes: ByteArray, mime: String, name: String = ""): String {
+  /** A file ready to be saved in the same write as the message that uses it. */
+  class Staged internal constructor(val ref: String, internal val addTo: (WriteBatch) -> Unit)
+
+  /**
+   * Prepares bytes for saving without waiting for the network. Add the result to the message's
+   * write with [Staged.addTo], so the message shows at once (with the clock icon) and the other
+   * phone gets the message and its file together.
+   */
+  suspend fun stage(bytes: ByteArray, mime: String, name: String = ""): Staged {
     require(bytes.size <= MAX_BYTES) { "Files up to ${MAX_BYTES / 1024 / 1024} MB can be sent" }
     val doc = col().document()
     val count = maxOf(1, (bytes.size + CHUNK - 1) / CHUNK)
-    val batch = Repo.db.batch()
-    batch.set(
-      doc,
-      mapOf(
-        "owner" to Repo.uid, "mime" to mime, "name" to name.take(200), "size" to bytes.size,
-        "chunks" to count, "createdAt" to FieldValue.serverTimestamp(),
-      ),
-    )
-    for (i in 0 until count) {
-      val part = bytes.copyOfRange(i * CHUNK, minOf(bytes.size, (i + 1) * CHUNK))
-      batch.set(doc.collection("chunks").document(i.toString()), mapOf("data" to Blob.fromBytes(part)))
-    }
-    // Keep a local copy so the sender never downloads their own file.
+    // Keep a local copy so the sender sees the file at once and never downloads it.
     withContext(Dispatchers.IO) { cacheFile(doc.id).writeBytes(bytes) }
+    return Staged(SCHEME + doc.id) { batch ->
+      batch.set(
+        doc,
+        mapOf(
+          "owner" to Repo.uid, "mime" to mime, "name" to name.take(200), "size" to bytes.size,
+          "chunks" to count, "createdAt" to FieldValue.serverTimestamp(),
+        ),
+      )
+      for (i in 0 until count) {
+        val part = bytes.copyOfRange(i * CHUNK, minOf(bytes.size, (i + 1) * CHUNK))
+        batch.set(doc.collection("chunks").document(i.toString()), mapOf("data" to Blob.fromBytes(part)))
+      }
+    }
+  }
+
+  /** Saves bytes to the database, waits for the server, and returns a reference like "fs://abc123". */
+  suspend fun put(bytes: ByteArray, mime: String, name: String = ""): String {
+    val staged = stage(bytes, mime, name)
+    val batch = Repo.db.batch()
+    staged.addTo(batch)
     batch.commit().await()
-    return SCHEME + doc.id
+    return staged.ref
   }
 
   /** Returns the file on this phone, downloading it from the database the first time. */

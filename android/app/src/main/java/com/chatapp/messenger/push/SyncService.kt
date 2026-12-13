@@ -35,7 +35,10 @@ class SyncService : Service() {
   override fun onBind(intent: Intent?): IBinder? = null
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-    if (Repo.uid.isEmpty() || !Repo.isConfigured(this)) { stopSelf(); return START_NOT_STICKY }
+    if (Repo.uid.isEmpty() || !Repo.isConfigured(this) || !com.chatapp.messenger.data.Prefs.backgroundConnection(this)) {
+      stopSelf()
+      return START_NOT_STICKY
+    }
     val notification = NotificationCompat.Builder(this, Notifications.CH_BACKGROUND)
       .setSmallIcon(R.drawable.ic_notification)
       .setContentTitle("Chat App is active")
@@ -94,14 +97,18 @@ class SyncService : Service() {
 
   override fun onDestroy() {
     scope.cancel()
+    // The screens start their own connection again when the app is opened.
+    if (!ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) Session.pause()
     super.onDestroy()
   }
 
   companion object {
     private const val NOTIFICATION_ID = 7_000_100
 
+    /** Starts the always-on connection only if the user turned it on in Settings. */
     fun start(context: Context) {
       if (Repo.uid.isEmpty()) return
+      if (!com.chatapp.messenger.data.Prefs.backgroundConnection(context)) { stop(context); return }
       runCatching { ContextCompat.startForegroundService(context, Intent(context, SyncService::class.java)) }
     }
 
@@ -111,7 +118,7 @@ class SyncService : Service() {
   }
 }
 
-/** Starts the background connection again after the phone restarts or the app is updated. */
+/** Starts the background connection again after a restart or update, if it is turned on in Settings. */
 class BootReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
     when (intent.action) {
