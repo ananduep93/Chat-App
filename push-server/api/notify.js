@@ -13,8 +13,10 @@
 // Environment variable (set in Vercel, never in the code):
 //   FIREBASE_SERVICE_ACCOUNT  the whole JSON of a Firebase service account key
 
-// firebase-admin 14 removed the old `admin.apps`, `admin.credential`, `admin.firestore()` style,
-// so each part is loaded from its own module.
+// Uses the modular firebase-admin API (the old `admin.apps` / `admin.firestore()` style is gone in v14).
+// firebase-admin stays on v13: v14 pulls in an ES-module-only library (jose) that Vercel's Node
+// runtime refuses to load, so the function would crash before it starts.
+
 const { initializeApp, getApps, cert } = require("firebase-admin/app");
 const { getAuth } = require("firebase-admin/auth");
 const { getFirestore, FieldValue } = require("firebase-admin/firestore");
