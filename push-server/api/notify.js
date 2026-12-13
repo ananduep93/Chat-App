@@ -13,19 +13,23 @@
 // Environment variable (set in Vercel, never in the code):
 //   FIREBASE_SERVICE_ACCOUNT  the whole JSON of a Firebase service account key
 
-const admin = require("firebase-admin");
+// firebase-admin 14 removed the old `admin.apps`, `admin.credential`, `admin.firestore()` style,
+// so each part is loaded from its own module.
+const { initializeApp, getApps, cert } = require("firebase-admin/app");
+const { getAuth } = require("firebase-admin/auth");
+const { getFirestore, FieldValue } = require("firebase-admin/firestore");
+const { getMessaging } = require("firebase-admin/messaging");
 
 const ID = /^[A-Za-z0-9_-]{1,128}$/;
 const MESSAGE_MAX_AGE_MS = 10 * 60 * 1000; // ignore requests for old messages
 const CALL_MAX_AGE_MS = 60 * 1000;
 
 function firebase() {
-  if (!admin.apps.length) {
-    const raw = process.env.FIREBASE_SERVICE_ACCOUNT;
-    if (!raw) throw new Error("FIREBASE_SERVICE_ACCOUNT is not set");
-    admin.initializeApp({ credential: admin.credential.cert(JSON.parse(raw)) });
-  }
-  return admin;
+  const app = getApps()[0];
+  if (app) return app;
+  const raw = process.env.FIREBASE_SERVICE_ACCOUNT;
+  if (!raw) throw new Error("FIREBASE_SERVICE_ACCOUNT is not set");
+  return initializeApp({ credential: cert(JSON.parse(raw)) });
 }
 
 function preview(msg) {
@@ -49,21 +53,21 @@ function millis(ts) {
 /** Records that this item was notified. Returns false if it already was. */
 async function firstTime(db, key) {
   try {
-    await db.doc(`pushLog/${key}`).create({ at: admin.firestore.FieldValue.serverTimestamp() });
+    await db.doc(`pushLog/${key}`).create({ at: FieldValue.serverTimestamp() });
     return true;
   } catch (e) {
-    if (e.code === 6 || /already exists/i.test(String(e.message))) return false;
+    if (e.code === 6 || e.code === "already-exists" || /already exists/i.test(String(e.message))) return false;
     throw e;
   }
 }
 
 /** Sends a data message to every phone of a user and removes tokens that no longer work. */
-async function sendToUser(db, uid, data, ttlSeconds) {
+async function sendToUser(db, messaging, uid, data, ttlSeconds) {
   const ref = db.doc(`users/${uid}`);
   const snap = await ref.get();
   const tokens = (snap.get("fcmTokens") || []).filter((t) => typeof t === "string" && t);
   if (!tokens.length) return 0;
-  const res = await admin.messaging().sendEachForMulticast({
+  const res = await messaging.sendEachForMulticast({
     tokens,
     data,
     android: { priority: "high", ttl: ttlSeconds * 1000 },
@@ -73,11 +77,11 @@ async function sendToUser(db, uid, data, ttlSeconds) {
     const code = r.error && r.error.code;
     if (code === "messaging/registration-token-not-registered" || code === "messaging/invalid-argument") dead.push(tokens[i]);
   });
-  if (dead.length) await ref.update({ fcmTokens: admin.firestore.FieldValue.arrayRemove(...dead) });
+  if (dead.length) await ref.update({ fcmTokens: FieldValue.arrayRemove(...dead) });
   return res.successCount;
 }
 
-async function onMessage(db, uid, chatId, messageId) {
+async function onMessage(db, messaging, uid, chatId, messageId) {
   const [chatSnap, msgSnap] = await Promise.all([
     db.doc(`chats/${chatId}`).get(),
     db.doc(`chats/${chatId}/messages/${messageId}`).get(),
@@ -100,7 +104,7 @@ async function onMessage(db, uid, chatId, messageId) {
   await Promise.all(recipients.map(async (to) => {
     const user = (await db.doc(`users/${to}`).get()).data() || {};
     if ((user.blocked || []).includes(uid)) return;
-    sent += await sendToUser(db, to, {
+    sent += await sendToUser(db, messaging, to, {
       type: "message",
       chatId,
       senderId: uid,
@@ -114,7 +118,7 @@ async function onMessage(db, uid, chatId, messageId) {
   return [200, `sent ${sent}`];
 }
 
-async function onCall(db, uid, callId) {
+async function onCall(db, messaging, uid, callId) {
   const ref = db.doc(`calls/${callId}`);
   const call = (await ref.get()).data();
   if (!call) return [404, "not found"];
@@ -131,7 +135,7 @@ async function onCall(db, uid, callId) {
     await ref.update({ status: "declined" });
     return [200, "blocked"];
   }
-  const sent = await sendToUser(db, call.calleeId, {
+  const sent = await sendToUser(db, messaging, call.calleeId, {
     type: "call",
     callId,
     callerId: uid,
@@ -142,37 +146,38 @@ async function onCall(db, uid, callId) {
   return [200, `sent ${sent}`];
 }
 
-async function onCallEnd(db, uid, callId) {
+async function onCallEnd(db, messaging, uid, callId) {
   const call = (await db.doc(`calls/${callId}`).get()).data();
   if (!call) return [404, "not found"];
   if (call.callerId !== uid) return [403, "not your call"];
   if (!(await firstTime(db, `e_${callId}`))) return [200, "already sent"];
-  const sent = await sendToUser(db, call.calleeId, { type: "call_end", callId }, 30);
+  const sent = await sendToUser(db, messaging, call.calleeId, { type: "call_end", callId }, 30);
   return [200, `sent ${sent}`];
 }
 
 module.exports = async (req, res) => {
   if (req.method !== "POST") return res.status(405).json({ error: "POST only" });
   try {
-    const fb = firebase();
+    const app = firebase();
     const m = /^Bearer (.+)$/.exec(req.headers.authorization || "");
     if (!m) return res.status(401).json({ error: "sign-in token missing" });
     let uid;
     try {
-      uid = (await fb.auth().verifyIdToken(m[1])).uid;
+      uid = (await getAuth(app).verifyIdToken(m[1])).uid;
     } catch {
       return res.status(401).json({ error: "bad sign-in token" });
     }
 
     const body = typeof req.body === "string" ? JSON.parse(req.body || "{}") : req.body || {};
-    const db = fb.firestore();
+    const db = getFirestore(app);
+    const messaging = getMessaging(app);
     let result;
     if (body.type === "message" && ID.test(body.chatId || "") && ID.test(body.messageId || "")) {
-      result = await onMessage(db, uid, body.chatId, body.messageId);
+      result = await onMessage(db, messaging, uid, body.chatId, body.messageId);
     } else if (body.type === "call" && ID.test(body.callId || "")) {
-      result = await onCall(db, uid, body.callId);
+      result = await onCall(db, messaging, uid, body.callId);
     } else if (body.type === "call_end" && ID.test(body.callId || "")) {
-      result = await onCallEnd(db, uid, body.callId);
+      result = await onCallEnd(db, messaging, uid, body.callId);
     } else {
       return res.status(400).json({ error: "bad request" });
     }
