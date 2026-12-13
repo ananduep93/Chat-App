@@ -22,6 +22,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Fingerprint
+import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.TextFields
+import com.chatapp.messenger.data.LocalStore
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.automirrored.filled.Logout
@@ -275,7 +281,7 @@ private fun DangerItem(icon: ImageVector, label: String, onClick: () -> Unit) {
 
 // ---------------- settings ----------------
 
-private val WALLPAPERS = listOf(0L, 0xFFD7E3D4, 0xFFF2E7D5, 0xFFCFE0F0, 0xFFF4D9DF, 0xFF2A3942, 0xFF102A24)
+private val WALLPAPERS = listOf(0L, 0xFFDDEBFF, 0xFFDDF3FB, 0xFFFDE7EF, 0xFFE6F6EC, 0xFF0C2A5A, 0xFF0F1A2E)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -290,6 +296,14 @@ fun SettingsScreen(nav: NavController, onSignedOut: () -> Unit) {
   var wallpaperDialog by remember { mutableStateOf(false) }
   var logoutDialog by remember { mutableStateOf(false) }
   var blockedDialog by remember { mutableStateOf(false) }
+  var lockDialog by remember { mutableStateOf(false) }
+  var sizeDialog by remember { mutableStateOf(false) }
+  val appLock by LocalStore.appLock.collectAsState()
+  val lockAfter by LocalStore.lockAfter.collectAsState()
+  val screenSecurity by LocalStore.screenSecurity.collectAsState()
+  val fontScale by LocalStore.fontScale.collectAsState()
+  val enterToSend by LocalStore.enterToSend.collectAsState()
+  val starredCount = LocalStore.starred.collectAsState().value.size
   val pickPhoto = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
     if (uri != null) scope.launch { runCatching { Repo.saveProfile(me?.name.orEmpty(), me?.about, uri, context) } }
   }
@@ -341,6 +355,29 @@ fun SettingsScreen(nav: NavController, onSignedOut: () -> Unit) {
           leadingContent = { Icon(Icons.Default.Block, null) },
           modifier = Modifier.clickable { blockedDialog = true },
         )
+        ListItem(
+          headlineContent = { Text("App lock") },
+          supportingContent = {
+            Text(if (appLock) "On · locks " + when (lockAfter) { 60 -> "after 1 minute"; 1800 -> "after 30 minutes"; else -> "immediately" } + " in the background"
+              else "Require fingerprint, face or screen lock to open Chat App")
+          },
+          leadingContent = { Icon(Icons.Default.Fingerprint, null) },
+          trailingContent = {
+            Switch(appLock, { on ->
+              val keyguard = context.getSystemService(android.app.KeyguardManager::class.java)
+              if (on && !keyguard.isDeviceSecure) {
+                android.widget.Toast.makeText(context, "Set up a screen lock in your phone's settings first", android.widget.Toast.LENGTH_LONG).show()
+              } else LocalStore.setAppLock(on)
+            })
+          },
+          modifier = Modifier.clickable { if (appLock) lockDialog = true },
+        )
+        ListItem(
+          headlineContent = { Text("Screen security") },
+          supportingContent = { Text("Block screenshots and screen recording inside the app") },
+          leadingContent = { Icon(Icons.Default.Security, null) },
+          trailingContent = { Switch(screenSecurity, { LocalStore.setScreenSecurity(it) }) },
+        )
       }
       item { SectionLabel("Chats") }
       item {
@@ -354,6 +391,24 @@ fun SettingsScreen(nav: NavController, onSignedOut: () -> Unit) {
           headlineContent = { Text("Wallpaper") },
           leadingContent = { Icon(Icons.Default.Wallpaper, null) },
           modifier = Modifier.clickable { wallpaperDialog = true },
+        )
+        ListItem(
+          headlineContent = { Text("Message text size") },
+          supportingContent = { Text(when { fontScale < 0.95f -> "Small"; fontScale > 1.05f -> "Large"; else -> "Default" }) },
+          leadingContent = { Icon(Icons.Default.TextFields, null) },
+          modifier = Modifier.clickable { sizeDialog = true },
+        )
+        ListItem(
+          headlineContent = { Text("Enter is send") },
+          supportingContent = { Text("The keyboard's Enter key sends your message") },
+          leadingContent = { Icon(Icons.AutoMirrored.Filled.Send, null) },
+          trailingContent = { Switch(enterToSend, { LocalStore.setEnterToSend(it) }) },
+        )
+        ListItem(
+          headlineContent = { Text("Starred messages") },
+          supportingContent = { Text(if (starredCount == 0) "None yet" else "$starredCount starred") },
+          leadingContent = { Icon(Icons.Default.Star, null) },
+          modifier = Modifier.clickable { nav.navigate("starred") },
         )
       }
       item { SectionLabel("Notifications") }
@@ -391,7 +446,7 @@ fun SettingsScreen(nav: NavController, onSignedOut: () -> Unit) {
         )
         DangerItem(Icons.AutoMirrored.Filled.Logout, "Log out") { logoutDialog = true }
         Text(
-          "Chat App 1.0", color = LocalChatColors.current.muted, fontSize = 12.sp,
+          "Chat App 2.0", color = LocalChatColors.current.muted, fontSize = 12.sp,
           modifier = Modifier.fillMaxWidth().padding(24.dp),
         )
       }
@@ -421,6 +476,38 @@ fun SettingsScreen(nav: NavController, onSignedOut: () -> Unit) {
       dismissButton = { TextButton({ editProfile = false }) { Text("Cancel") } },
     )
   }
+
+  if (lockDialog) AlertDialog(
+    onDismissRequest = { lockDialog = false },
+    title = { Text("Lock automatically") },
+    text = {
+      Column {
+        listOf(0 to "Immediately", 60 to "After 1 minute", 1800 to "After 30 minutes").forEach { (k, label) ->
+          Row(Modifier.fillMaxWidth().clickable { LocalStore.setLockAfter(k); lockDialog = false }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            RadioButton(lockAfter == k, { LocalStore.setLockAfter(k); lockDialog = false })
+            Text(label)
+          }
+        }
+      }
+    },
+    confirmButton = {},
+  )
+
+  if (sizeDialog) AlertDialog(
+    onDismissRequest = { sizeDialog = false },
+    title = { Text("Message text size") },
+    text = {
+      Column {
+        listOf(0.88f to "Small", 1f to "Default", 1.15f to "Large").forEach { (k, label) ->
+          Row(Modifier.fillMaxWidth().clickable { LocalStore.setFontScale(k); sizeDialog = false }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            RadioButton(kotlin.math.abs(fontScale - k) < 0.01f, { LocalStore.setFontScale(k); sizeDialog = false })
+            Text(label, fontSize = (16 * k).sp)
+          }
+        }
+      }
+    },
+    confirmButton = {},
+  )
 
   if (themeDialog) AlertDialog(
     onDismissRequest = { themeDialog = false },

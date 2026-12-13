@@ -162,7 +162,7 @@ private fun CallScreen(onAccept: () -> Unit, onClosed: () -> Unit) {
   }
   val showRemote = s.video && s.remoteVideo && s.phase == CallManager.Phase.Connected
 
-  Box(Modifier.fillMaxSize().background(Color(0xFF0B141A)).clickable(enabled = showRemote) { controlsVisible = !controlsVisible }) {
+  Box(Modifier.fillMaxSize().background(Color(0xFF0B1220)).clickable(enabled = showRemote) { controlsVisible = !controlsVisible }) {
     if (showRemote) VideoView(local = false, modifier = Modifier.fillMaxSize())
 
     Column(
@@ -192,8 +192,8 @@ private fun CallScreen(onAccept: () -> Unit, onClosed: () -> Unit) {
       Box(Modifier.fillMaxWidth().systemBarsPadding().padding(bottom = 40.dp, start = 24.dp, end = 24.dp)) {
         if (s.phase == CallManager.Phase.Incoming) {
           Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceAround) {
-            RoundButton(Icons.Default.CallEnd, "Decline", Color(0xFFEA0038)) { CallManager.decline() }
-            RoundButton(if (s.video) Icons.Default.Videocam else Icons.Default.Call, "Accept", Color(0xFF00A884)) { onAccept() }
+            RoundButton(Icons.Default.CallEnd, "Decline", Color(0xFFFF4D6D)) { CallManager.decline() }
+            RoundButton(if (s.video) Icons.Default.Videocam else Icons.Default.Call, "Accept", Color(0xFF2ED47A)) { onAccept() }
           }
         } else if (s.phase != CallManager.Phase.Ended) {
           Row(
@@ -206,7 +206,7 @@ private fun CallScreen(onAccept: () -> Unit, onClosed: () -> Unit) {
               SmallButton(Icons.Default.Cameraswitch, "Switch camera", false) { CallManager.switchCamera() }
             }
             SmallButton(if (s.micOn) Icons.Default.Mic else Icons.Default.MicOff, "Mute", !s.micOn) { CallManager.toggleMic() }
-            RoundButton(Icons.Default.CallEnd, "End call", Color(0xFFEA0038), size = 52) { CallManager.hangUp() }
+            RoundButton(Icons.Default.CallEnd, "End call", Color(0xFFFF4D6D), size = 52) { CallManager.hangUp() }
           }
         }
       }

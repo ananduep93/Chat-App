@@ -105,7 +105,7 @@ object Notifications {
 
     val n = NotificationCompat.Builder(context, CH_MESSAGES)
       .setSmallIcon(R.drawable.ic_notification)
-      .setColor(0xFF00A884.toInt())
+      .setColor(0xFF1976F3.toInt())
       .setStyle(style)
       .setContentIntent(openChatIntent(context, chatId))
       .setAutoCancel(true)

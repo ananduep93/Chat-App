@@ -73,7 +73,7 @@ import com.chatapp.messenger.ui.common.listTime
 import com.chatapp.messenger.ui.theme.Brand
 import kotlinx.coroutines.launch
 
-private val STATUS_COLORS = listOf(0xFF00A884, 0xFF5E35B1, 0xFFD81B60, 0xFF1E88E5, 0xFFF4511E, 0xFF6D4C41, 0xFF37474F, 0xFFC0CA33)
+private val STATUS_COLORS = listOf(0xFF1976F3, 0xFF00A3FF, 0xFFD81B60, 0xFF1E88E5, 0xFFF4511E, 0xFF6D4C41, 0xFF37474F, 0xFFC0CA33)
 
 /** Text status: type on a coloured background. */
 @Composable

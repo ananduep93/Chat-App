@@ -89,7 +89,7 @@ data class Status(
   val userId: String = "",
   val type: String = "text", // text | image
   val text: String = "",
-  val bgColor: Long = 0xFF00A884,
+  val bgColor: Long = 0xFF1976F3,
   val mediaUrl: String = "",
   val createdAt: Long = 0,
   val expiresAt: Long = 0,
@@ -213,7 +213,7 @@ fun DocumentSnapshot.toStatus() = Status(
   userId = getString("userId").orEmpty(),
   type = getString("type") ?: "text",
   text = getString("text").orEmpty(),
-  bgColor = getLong("bgColor") ?: 0xFF00A884,
+  bgColor = getLong("bgColor") ?: 0xFF1976F3,
   mediaUrl = getString("mediaUrl").orEmpty(),
   createdAt = ts("createdAt"),
   expiresAt = ts("expiresAt"),

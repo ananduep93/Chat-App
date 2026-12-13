@@ -36,6 +36,17 @@ import kotlinx.coroutines.launch
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.NavType
+import androidx.navigation.navArgument
+import android.app.KeyguardManager
+import android.hardware.biometrics.BiometricManager
+import android.hardware.biometrics.BiometricPrompt
+import android.os.CancellationSignal
+import android.view.WindowManager
+import androidx.compose.foundation.layout.Box
+import com.chatapp.messenger.data.LocalStore
+import com.chatapp.messenger.ui.home.StarredScreen
+import com.chatapp.messenger.ui.home.LockScreen
 import com.chatapp.messenger.data.ContactBook
 import com.chatapp.messenger.data.Prefs
 import com.chatapp.messenger.data.Repo
@@ -63,6 +74,13 @@ class MainActivity : ComponentActivity() {
   private val pendingChat = mutableStateOf<String?>(null)
   val pendingShare = mutableStateOf<SharedContent?>(null)
 
+  // ----- app lock -----
+  private val locked = mutableStateOf(false)
+  private var backgroundedAt = 0L
+  private val confirmCredential = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+    if (it.resultCode == RESULT_OK) locked.value = false
+  }
+
   private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
     if (it[Manifest.permission.READ_CONTACTS] == true) lifecycleScope.launch { ContactBook.refresh(this@MainActivity) }
   }
@@ -72,13 +90,72 @@ class MainActivity : ComponentActivity() {
     enableEdgeToEdge()
     readIntent(intent)
     val configured = Repo.isConfigured(this)
+    if (LocalStore.appLock.value && savedInstanceState == null) locked.value = true
+    lifecycleScope.launch {
+      kotlinx.coroutines.flow.combine(LocalStore.screenSecurity, LocalStore.appLock) { a, b -> a to b }.collect { (secure, lock) ->
+        if (secure) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE) else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        // Hide the chat list from the recent-apps preview while the app lock is on.
+        if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(!lock)
+      }
+    }
     setContent {
       val theme by Prefs.theme.collectAsState()
+      val isLocked by locked
       ChatTheme(theme) {
+        // Status / navigation bar icons follow the app's theme, not just the phone's.
+        val dark = com.chatapp.messenger.ui.theme.LocalChatColors.current.dark
+        androidx.compose.runtime.SideEffect {
+          androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = !dark
+            isAppearanceLightNavigationBars = !dark
+          }
+        }
         Surface(color = MaterialTheme.colorScheme.background) {
-          if (!configured) SetupNeededScreen() else AppNav()
+          if (!configured) SetupNeededScreen() else Box(Modifier.fillMaxSize()) {
+            AppNav()
+            if (isLocked) LockScreen(onUnlock = { authenticate() })
+          }
         }
       }
+    }
+  }
+
+  override fun onStop() {
+    super.onStop()
+    if (!isChangingConfigurations) backgroundedAt = System.currentTimeMillis()
+  }
+
+  override fun onStart() {
+    super.onStart()
+    if (!LocalStore.appLock.value || backgroundedAt == 0L) return
+    // "Immediately" still allows 5 s, so taking a photo or picking a file doesn't lock the app.
+    val grace = maxOf(5, LocalStore.lockAfter.value) * 1000L
+    if (System.currentTimeMillis() - backgroundedAt >= grace) locked.value = true
+  }
+
+  /** Fingerprint / face / screen lock, using the system prompt. */
+  @Suppress("DEPRECATION")
+  fun authenticate() {
+    val keyguard = getSystemService(KeyguardManager::class.java)
+    if (!keyguard.isDeviceSecure) {
+      // The phone has no screen lock any more, so there's nothing to check against.
+      LocalStore.setAppLock(false); locked.value = false; return
+    }
+    val callback = object : BiometricPrompt.AuthenticationCallback() {
+      override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult?) { locked.value = false }
+    }
+    when {
+      Build.VERSION.SDK_INT >= 30 -> BiometricPrompt.Builder(this)
+        .setTitle("Unlock Chat App")
+        .setSubtitle("Use your fingerprint, face or screen lock")
+        .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL)
+        .build().authenticate(CancellationSignal(), mainExecutor, callback)
+      Build.VERSION.SDK_INT == 29 -> BiometricPrompt.Builder(this)
+        .setTitle("Unlock Chat App")
+        .setDeviceCredentialAllowed(true)
+        .build().authenticate(CancellationSignal(), mainExecutor, callback)
+      else -> keyguard.createConfirmDeviceCredentialIntent("Unlock Chat App", null)
+        ?.let { confirmCredential.launch(it) } ?: run { locked.value = false }
     }
   }
 
@@ -131,7 +208,14 @@ class MainActivity : ComponentActivity() {
         val share by pendingShare
         LaunchedEffect(share) { if (share != null) nav.navigate("share") }
       }
-      composable("chat/{id}") { ChatScreen(nav, it.arguments?.getString("id").orEmpty()) }
+      composable(
+        "chat/{id}?focus={focus}",
+        arguments = listOf(navArgument("focus") { type = NavType.StringType; nullable = true; defaultValue = null }),
+      ) { ChatScreen(nav, it.arguments?.getString("id").orEmpty(), it.arguments?.getString("focus")) }
+      composable(
+        "starred?chat={chat}",
+        arguments = listOf(navArgument("chat") { type = NavType.StringType; nullable = true; defaultValue = null }),
+      ) { StarredScreen(nav, it.arguments?.getString("chat")) }
       composable("info/{id}") { ChatInfoScreen(nav, it.arguments?.getString("id").orEmpty()) }
       composable("contacts/{mode}") { ContactsScreen(nav, it.arguments?.getString("mode") ?: "chat") }
       composable("newgroup") { NewGroupScreen(nav) }

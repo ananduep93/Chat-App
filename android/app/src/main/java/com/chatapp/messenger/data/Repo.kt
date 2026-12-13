@@ -153,6 +153,7 @@ object Repo {
       users().document(uid).update(mapOf("fcmTokens" to FieldValue.arrayRemove(token), "online" to false)).await()
     }
     auth.signOut()
+    LocalStore.clearAll()
   }
 
   fun setBlocked(otherUid: String, blocked: Boolean) =
@@ -270,6 +271,10 @@ object Repo {
   }
 
   // ---------- messages ----------
+
+  /** Every message of a chat (up to 5000), oldest first. Used by "Export chat". */
+  suspend fun fetchAllMessages(chatId: String): List<Message> =
+    messages(chatId).orderBy("createdAt").limitToLast(5000).get().await().documents.map { it.toMessage(chatId) }
 
   fun messagesFlow(chatId: String, limit: Long): Flow<List<Message>> =
     messages(chatId).orderBy("createdAt").limitToLast(limit).asFlow { s -> s.documents.map { it.toMessage(chatId) } }
