@@ -1,6 +1,6 @@
 # Chat App
 
-A WhatsApp-style messenger for Android, built with Kotlin, Jetpack Compose and Firebase.
+A WhatsApp-style messenger for Android and Windows, built with Kotlin, Jetpack Compose and Firebase (Android) and Electron + React (Windows). Both apps share the same accounts and chats.
 
 ## Features
 
@@ -21,14 +21,29 @@ Download `ChatApp.apk` from the [latest release](https://github.com/ananduep93/C
 
 After that, the app checks for new versions itself when it opens, and you can also tap **Check for updates** in Settings. Android still asks you to tap Install.
 
+### Windows
+
+Download `ChatApp-Setup-<version>.exe` from the same [latest release](https://github.com/ananduep93/Chat-App/releases/latest) and run it. Windows SmartScreen may say it doesn't recognise the app, because the installer isn't code-signed: click **More info** → **Run anyway**. Sign in with the same Google account as on your phone and all your chats are there.
+
+The Windows app has the same chats, groups, broadcast lists, statuses, calls, polls, files, voice notes, reactions, view-once and disappearing messages as the phone. What's different on a computer:
+
+- There is no phone address book, so you start a chat by typing your friend's phone number. Names come from people's profiles.
+- You can open locations people send you, but not send your own location.
+- Notifications and calls only come in while the app is running. Closing the window keeps it running in the system tray (you can turn this off in Settings).
+- App lock uses a PIN instead of a fingerprint.
+- It updates itself from GitHub Releases (Settings → **Check for updates**).
+
+Firebase settings it needs: `localhost` must be in **Authentication → Settings → Authorized domains** (it is by default). If Google sign-in says the Firebase key only works in the Android app, add a Web app in the Firebase console and save its config as the `FIREBASE_WEB_CONFIG` Actions variable, then rebuild.
+
 ## Project structure
 
 | Folder | What it is |
 | --- | --- |
 | `android/` | The Android app (main project) |
+| `desktop/` | The Windows app (Electron + React, same Firebase project) |
 | `firebase/` | Firestore and Storage security rules, indexes, optional Cloud Functions |
 | `push-server/` | Small Vercel function that sends push notifications for free ([setup](push-server/README.md)) |
-| `.github/workflows/` | Builds the APK on every push and publishes releases |
+| `.github/workflows/` | Builds the APK and the Windows installer, and publishes releases |
 | `server.js`, `public/` | Older web version (Node.js + Socket.IO), kept as a demo |
 
 ## Set up your own copy
@@ -60,6 +75,7 @@ Set these in `android/gradle.properties` for laptop builds, or in the repo's Git
 | `GOOGLE_SERVICES_JSON` | Actions secret (text of `google-services.json`) | Yes, for CI builds |
 | `DEBUG_KEYSTORE_BASE64` | Actions secret | Optional, signs CI builds with your own key |
 | `CHATAPP_PUSH_URL` | Variable | Optional, push server address |
+| `FIREBASE_WEB_CONFIG` | Variable | Optional, Firebase web app config for the Windows app (otherwise worked out from `GOOGLE_SERVICES_JSON`) |
 | `CHATAPP_TURN_URLS` | Variable | Optional, TURN relay for calls on strict networks |
 | `CHATAPP_TURN_USER`, `CHATAPP_TURN_PASS` | Secrets | Optional, TURN relay login |
 
@@ -67,7 +83,9 @@ Never commit the Firebase service account key or any passwords.
 
 ## Releasing a new version
 
-Actions tab → **Publish release** → Run workflow → enter a version higher than the last one (like `1.4.0`). The workflow builds `ChatApp.apk` and attaches it to a new release, and installed apps then offer the update.
+Actions tab → **Publish release** → Run workflow → enter a version higher than the last one (like `1.4.0`). The workflow builds `ChatApp.apk` and the Windows installer and attaches them to a new release, and installed apps then offer the update. Changes to `desktop/` on `main` also rebuild the Windows installer and add it to the newest release (**Build Windows app** workflow).
+
+To try the Windows app from source: `cd desktop && npm install && npm start` (needs a `desktop/.env.production` made by `node scripts/web-config.cjs` with `GOOGLE_SERVICES_JSON` set).
 
 ## Known limits
 

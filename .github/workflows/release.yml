@@ -7,6 +7,8 @@
 # Pushing a tag like v1.2.0 does the same, and so does publishing a release by hand on the
 # Releases page: the APK is then added to that release.
 #
+# The Windows installer is built for the same release by desktop.yml (the "windows" job below).
+#
 # The APK is signed with the same key as the normal builds (see android-apk.yml), so it installs
 # over the app people already have. Needs the GOOGLE_SERVICES_JSON secret.
 name: Publish release
@@ -35,6 +37,8 @@ concurrency:
 jobs:
   release:
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.publish.outputs.tag }}
     defaults:
       run:
         working-directory: android
@@ -106,6 +110,7 @@ jobs:
           cp app/build/outputs/apk/debug/app-debug.apk ChatApp.apk
 
       - name: Create the release, or add the APK to the one that already exists
+        id: publish
         env:
           GH_TOKEN: ${{ github.token }}
           NAME: ${{ steps.ver.outputs.name }}
@@ -119,9 +124,19 @@ jobs:
           done
           if [ -n "$tag" ]; then
             gh release upload "$tag" ChatApp.apk --clobber --repo "$GITHUB_REPOSITORY"
+            echo "tag=$tag" >> "$GITHUB_OUTPUT"
           else
             if [ -z "$NOTES" ]; then NOTES="Chat App v$NAME"; fi
             gh release create "v$NAME" ChatApp.apk \
               --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
               --title "Chat App v$NAME" --notes "$NOTES"
+            echo "tag=v$NAME" >> "$GITHUB_OUTPUT"
           fi
+
+  # The Windows app (desktop/) is built for the same release, after the APK is on it.
+  windows:
+    needs: release
+    uses: ./.github/workflows/desktop.yml
+    with:
+      release_tag: ${{ needs.release.outputs.tag }}
+    secrets: inherit
