@@ -53,6 +53,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -307,9 +308,44 @@ fun StarredScreen(nav: NavController, onlyChat: String? = null) {
   }
 }
 
-/** Shows the photo once, then marks it opened so it can't be seen again. */
+/**
+ * Shows a view-once photo. The photo is loaded into memory first (no copy is kept on the phone),
+ * and only then marked as opened, so a slow or failed download doesn't use up the one view.
+ * Screenshots are blocked while it's on screen.
+ */
 @Composable
 fun ViewOnceViewer(chatId: String, m: Message, onClose: () -> Unit) {
-  LaunchedEffect(m.id) { Repo.markOpened(chatId, m) }
-  ImageViewer(m.mediaUrl, onClose)
+  var bitmap by remember(m.id) { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
+  var failed by remember(m.id) { mutableStateOf<String?>(null) }
+  LaunchedEffect(m.id) {
+    try {
+      val bytes = Blobs.readOnce(m.mediaUrl)
+      val bmp = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+        android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+      } ?: error("Couldn't show this photo")
+      bitmap = bmp.asImageBitmap()
+      Repo.markOpened(chatId, m)
+    } catch (e: kotlinx.coroutines.CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      failed = e.localizedMessage ?: "Couldn't load this photo"
+    }
+  }
+  androidx.compose.ui.window.Dialog(onClose, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+    val view = androidx.compose.ui.platform.LocalView.current
+    androidx.compose.runtime.DisposableEffect(view) {
+      val window = (view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
+      window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+      onDispose { window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
+    }
+    Box(Modifier.fillMaxSize().background(Color.Black).clickable(onClick = onClose), contentAlignment = Alignment.Center) {
+      val b = bitmap
+      when {
+        b != null -> androidx.compose.foundation.Image(b, "View-once photo", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+        failed != null -> Text(failed.orEmpty(), color = Color.White, modifier = Modifier.padding(24.dp))
+        else -> androidx.compose.material3.CircularProgressIndicator(color = Brand)
+      }
+      IconButton(onClose, Modifier.align(Alignment.TopStart).padding(top = 32.dp)) { Icon(Icons.Default.Close, "Close", tint = Color.White) }
+    }
+  }
 }

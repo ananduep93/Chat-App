@@ -34,6 +34,14 @@ object PushSender {
 
   fun callEnded(callId: String) = post(JSONObject().put("type", "call_end").put("callId", callId))
 
+  /** A view-once photo was opened: the server keeps the mark and removes the photo once everyone saw it. */
+  fun opened(chatId: String, messageId: String) =
+    post(JSONObject().put("type", "opened").put("chatId", chatId).put("messageId", messageId))
+
+  /** Saves a poll vote through the server (-1 takes the vote back). Used when the direct write is refused. */
+  fun vote(chatId: String, messageId: String, option: Int) =
+    post(JSONObject().put("type", "vote").put("chatId", chatId).put("messageId", messageId).put("option", option))
+
   private fun post(body: JSONObject) {
     if (!enabled) return
     val user = Repo.auth.currentUser ?: return

@@ -366,15 +366,49 @@ object Repo {
     )
   }
 
-  /** Vote for an option; voting for the same option again takes the vote back. */
-  fun vote(chatId: String, m: Message, option: Int) =
-    messages(chatId).document(m.id).update("votes.$uid", if (m.votes[uid] == option) FieldValue.delete() else option)
+  /**
+   * Vote for an option; voting for another option moves the vote, and voting for the same option
+   * again takes it back. If the database refuses the write (for example older security rules that
+   * don't know about polls yet), the vote is saved through the server instead, which checks it.
+   */
+  fun vote(chatId: String, m: Message, option: Int) {
+    val takeBack = m.votes[uid] == option
+    messages(chatId).document(m.id)
+      .update(FieldPath.of("votes", uid), if (takeBack) FieldValue.delete() else option)
+      .addOnFailureListener { e ->
+        Log.w(TAG, "vote refused, asking the server", e)
+        com.chatapp.messenger.push.PushSender.vote(chatId, m.id, if (takeBack) -1 else option)
+      }
+  }
 
   fun setStarred(chatId: String, m: Message, on: Boolean) =
     messages(chatId).document(m.id).update("starredBy", if (on) FieldValue.arrayUnion(uid) else FieldValue.arrayRemove(uid))
 
-  fun markOpened(chatId: String, m: Message) =
+  /**
+   * Marks a view-once photo as opened by me. The phone writes it straight away (so the bubble turns
+   * to "Opened" at once, even offline) and also tells the server, which keeps the mark even if
+   * the phone's write is refused, and deletes the photo once everyone it was sent to has seen it.
+   */
+  fun markOpened(chatId: String, m: Message) {
     messages(chatId).document(m.id).update("openedBy", FieldValue.arrayUnion(uid))
+      .addOnFailureListener { e -> Log.w(TAG, "opened mark refused; the server keeps it", e) }
+    com.chatapp.messenger.push.PushSender.opened(chatId, m.id)
+  }
+
+  /**
+   * My view-once photos that everyone has opened: the photo is deleted for good, so it can't be
+   * opened again from any phone. (The server does this too; this covers phones that marked it
+   * before the server knew how, or when no server is set up.)
+   */
+  fun sweepOpenedViewOnce(chat: Chat, list: List<Message>) {
+    val others = chat.members.filter { it != uid }
+    if (others.isEmpty()) return
+    list.filter { it.senderId == uid && it.viewOnce && it.mediaUrl.isNotBlank() && !it.pending && others.all { o -> o in it.openedBy } }
+      .take(20).forEach { m ->
+        messages(chat.id).document(m.id).update(mapOf("mediaUrl" to "", "text" to ""))
+          .addOnSuccessListener { Blobs.delete(m.mediaUrl) }
+      }
+  }
 
   /** Messages I starred in one chat (newest first). */
   fun starredFlow(chatId: String): Flow<List<Message>> =

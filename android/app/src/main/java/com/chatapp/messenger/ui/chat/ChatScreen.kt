@@ -260,7 +260,7 @@ fun ChatScreen(nav: NavController, chatId: String) {
   val clearedAt = c.clearedAt[Repo.uid] ?: 0
 
   // ----- rows (newest first, because the list is reversed) -----
-  LaunchedEffect(messages, now) { Repo.sweepExpired(c, messages) }
+  LaunchedEffect(messages, now) { Repo.sweepExpired(c, messages); Repo.sweepOpenedViewOnce(c, messages) }
   val visible = remember(messages, clearedAt, search, now) {
     messages.filter { it.createdAt > clearedAt && Repo.uid !in it.deletedFor && (it.expiresAt == 0L || it.expiresAt > now) }
       .filter { search.isBlank() || (!it.deletedForEveryone && it.text.contains(search, ignoreCase = true)) }

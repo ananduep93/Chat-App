@@ -86,6 +86,18 @@ service cloud.firestore {
             && after.difference(before).union(before.difference(after)).hasOnly([me()].toSet());
         }
 
+        // View once: someone it was sent to adds themselves to openedBy. Nobody can take a mark
+        // away, so an opened photo can't be made openable again.
+        function openedOnce() {
+          let after = request.resource.data.get('openedBy', []).toSet();
+          let before = resource.data.get('openedBy', []).toSet();
+          return changed().hasOnly(['openedBy'])
+            && resource.data.get('viewOnce', false) == true
+            && resource.data.senderId != me()
+            && after.difference(before) == [me()].toSet()
+            && before.difference(after).size() == 0;
+        }
+
         allow read: if signedIn() && member();
         allow create: if signedIn() && member() && request.resource.data.senderId == me()
           && request.resource.data.get('text', '').size() <= 4096;
@@ -95,7 +107,7 @@ service cloud.firestore {
           || myReactionOnly()
           || myKeyOnly('votes')
           || myUidOnly('starredBy')
-          || myUidOnly('openedBy')
+          || openedOnce()
           || (changed().hasOnly(['deletedFor'])
               && request.resource.data.deletedFor.toSet().difference(resource.data.get('deletedFor', []).toSet()) == [me()].toSet())
         );

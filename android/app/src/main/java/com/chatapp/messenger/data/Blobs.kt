@@ -114,6 +114,17 @@ object Blobs {
     }
   }
 
+  /**
+   * Downloads a file into memory and leaves no copy on this phone (used for view-once photos, so
+   * the photo isn't kept in the app's cache after it was seen).
+   */
+  suspend fun readOnce(ref: String): ByteArray {
+    val f = file(ref)
+    return withContext(Dispatchers.IO) {
+      try { f.readBytes() } finally { runCatching { f.delete() } }
+    }
+  }
+
   private val mainScope = kotlinx.coroutines.MainScope()
 
   /** Downloads a document if needed and opens it in another app (PDF viewer, Word, …). */

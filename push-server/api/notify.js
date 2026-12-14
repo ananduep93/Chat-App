@@ -5,6 +5,8 @@
 //   { "type": "message", "chatId": "...", "messageId": "..." }
 //   { "type": "call",     "callId": "..." }
 //   { "type": "call_end", "callId": "..." }
+//   { "type": "opened",   "chatId": "...", "messageId": "..." }   view-once photo was opened
+//   { "type": "vote",     "chatId": "...", "messageId": "...", "option": 0 }   poll vote, -1 takes it back
 //
 // The phone only names WHAT it sent. This function checks the token, reads the message or call
 // itself from Firestore, checks that the caller really sent it, and decides who is notified.
@@ -19,7 +21,7 @@
 
 const { initializeApp, getApps, cert } = require("firebase-admin/app");
 const { getAuth } = require("firebase-admin/auth");
-const { getFirestore, FieldValue } = require("firebase-admin/firestore");
+const { getFirestore, FieldValue, FieldPath } = require("firebase-admin/firestore");
 const { getMessaging } = require("firebase-admin/messaging");
 
 const ID = /^[A-Za-z0-9_-]{1,128}$/;
@@ -157,6 +159,61 @@ async function onCallEnd(db, messaging, uid, callId) {
   return [200, `sent ${sent}`];
 }
 
+/** Deletes a file saved in the database ("fs://<id>"): its chunks, then the file itself. */
+async function deleteBlob(db, ref) {
+  if (typeof ref !== "string" || !ref.startsWith("fs://")) return;
+  const id = ref.slice(5);
+  if (!ID.test(id)) return;
+  const doc = db.doc(`blobs/${id}`);
+  const chunks = await doc.collection("chunks").listDocuments();
+  const batch = db.batch();
+  chunks.forEach((c) => batch.delete(c));
+  batch.delete(doc);
+  await batch.commit();
+}
+
+// View once: the opened mark is kept by the server, so it holds even if the app is changed or
+// the phone's write is refused. When everyone it was sent to has opened it, the photo itself is
+// deleted, so nobody can open it again.
+async function onOpened(db, uid, chatId, messageId) {
+  const chatRef = db.doc(`chats/${chatId}`);
+  const msgRef = db.doc(`chats/${chatId}/messages/${messageId}`);
+  const [chatSnap, msgSnap] = await Promise.all([chatRef.get(), msgRef.get()]);
+  const chat = chatSnap.data();
+  const msg = msgSnap.data();
+  if (!chat || !msg) return [404, "not found"];
+  const members = chat.members || [];
+  if (!members.includes(uid)) return [403, "not a member"];
+  if (!msg.viewOnce) return [400, "not view once"];
+  if (msg.senderId === uid) return [403, "own message"];
+
+  if ((msg.openedBy || []).includes(uid) && !msg.mediaUrl) return [200, "already opened"];
+  const openedBy = Array.from(new Set([...(msg.openedBy || []), uid]));
+  const everyone = members.filter((m) => m !== msg.senderId).every((m) => openedBy.includes(m));
+  const update = { openedBy: FieldValue.arrayUnion(uid) };
+  if (everyone && msg.mediaUrl) Object.assign(update, { mediaUrl: "", text: "" });
+  await msgRef.update(update);
+  if (everyone && msg.mediaUrl) await deleteBlob(db, msg.mediaUrl);
+  return [200, everyone ? "opened, photo removed" : "opened"];
+}
+
+// Polls: one vote per person, stored under their own id. Used when the phone's own write is refused.
+async function onVote(db, uid, chatId, messageId, option) {
+  const [chatSnap, msgSnap] = await Promise.all([
+    db.doc(`chats/${chatId}`).get(),
+    db.doc(`chats/${chatId}/messages/${messageId}`).get(),
+  ]);
+  const chat = chatSnap.data();
+  const msg = msgSnap.data();
+  if (!chat || !msg) return [404, "not found"];
+  if (!(chat.members || []).includes(uid)) return [403, "not a member"];
+  if (msg.type !== "poll" || msg.deletedForEveryone) return [400, "not a poll"];
+  const count = (msg.pollOptions || []).length;
+  if (!Number.isInteger(option) || option < -1 || option >= count) return [400, "bad option"];
+  await msgSnap.ref.update(new FieldPath("votes", uid), option === -1 ? FieldValue.delete() : option);
+  return [200, "voted"];
+}
+
 module.exports = async (req, res) => {
   if (req.method !== "POST") return res.status(405).json({ error: "POST only" });
   try {
@@ -180,6 +237,10 @@ module.exports = async (req, res) => {
       result = await onCall(db, messaging, uid, body.callId);
     } else if (body.type === "call_end" && ID.test(body.callId || "")) {
       result = await onCallEnd(db, messaging, uid, body.callId);
+    } else if (body.type === "opened" && ID.test(body.chatId || "") && ID.test(body.messageId || "")) {
+      result = await onOpened(db, uid, body.chatId, body.messageId);
+    } else if (body.type === "vote" && ID.test(body.chatId || "") && ID.test(body.messageId || "")) {
+      result = await onVote(db, uid, body.chatId, body.messageId, body.option);
     } else {
       return res.status(400).json({ error: "bad request" });
     }
