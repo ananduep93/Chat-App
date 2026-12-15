@@ -454,6 +454,27 @@ object Repo {
     )
   }
 
+  /**
+   * Sends a sticker (WebP, still or animated). The file is sent as it is, so transparency and
+   * animation are kept, and a copy goes to the sticker tray so it can be sent again.
+   */
+  suspend fun sendSticker(context: Context, chat: Chat, bytes: ByteArray, reply: Message?) {
+    val sticker = Stickers.prepare(bytes)
+    val file = Blobs.stage(sticker.bytes, sticker.mime, "${UUID.randomUUID()}.${if (sticker.mime == "image/gif") "gif" else "webp"}")
+    sendMessage(
+      chat,
+      mapOf(
+        "type" to "sticker", "mediaUrl" to file.ref, "mimeType" to sticker.mime,
+        "fileSize" to sticker.bytes.size.toLong(), "animated" to sticker.animated, "replyTo" to reply?.toReplyMap(),
+      ),
+      previewOf("sticker", ""), file,
+    )
+    runCatching { Stickers.save(context, sticker.bytes, sticker.mime) }
+  }
+
+  suspend fun sendSticker(context: Context, chat: Chat, uri: Uri, reply: Message?) =
+    sendSticker(context, chat, Stickers.read(context, uri), reply)
+
   suspend fun sendDocument(context: Context, chat: Chat, uri: Uri, reply: Message?) {
     val info = Media.fileInfo(context, uri)
     require(info.size <= Blobs.MAX_BYTES) { "Files up to ${Blobs.MAX_BYTES / 1024 / 1024} MB can be sent" }

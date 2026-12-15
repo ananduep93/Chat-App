@@ -15,6 +15,7 @@ export function previewOf(type, text) {
     case "voice": return "🎤 Voice message";
     case "document": return "📄 " + (text || "Document");
     case "location": return "📍 Location";
+    case "sticker": return "🏷️ Sticker";
     case "deleted": return "🚫 This message was deleted";
     default: return text || "";
   }

@@ -66,7 +66,7 @@ data class Message(
   val id: String = "",
   val chatId: String = "",
   val senderId: String = "",
-  val type: String = "text", // text | image | video | voice | document | location | poll | system
+  val type: String = "text", // text | image | video | voice | document | location | poll | sticker | system
   val text: String = "",
   val mediaUrl: String = "",
   val fileName: String = "",
@@ -255,6 +255,7 @@ fun previewOf(type: String, text: String): String = when (type) {
   "image" -> "📷 " + text.ifBlank { "Photo" }
   "video" -> "🎬 " + text.ifBlank { "Video" }
   "poll" -> "📊 " + text.ifBlank { "Poll" }
+  "sticker" -> "🏷️ Sticker"
   "viewonce" -> "1️⃣ Photo"
   "voice" -> "🎤 Voice message"
   "document" -> "📄 " + text.ifBlank { "Document" }

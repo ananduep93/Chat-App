@@ -413,6 +413,7 @@ function Composer({ chat, replyTo, editing, onCancel, onAttach, onPoll }) {
 
   const attachMenu = (e) => openMenu(e, [
     { label: "Photos & videos", icon: "image", onClick: async () => { const f = await pickFiles({ accept: "image/*,video/*", multiple: true }); if (f.length) onAttach(f); } },
+    { label: "Sticker", icon: "emoji", onClick: async () => { const f = await pickFiles({ accept: ".webp,.gif,.png,image/webp,image/gif,image/png", multiple: true }); if (f.length) onAttach(f, { asStickers: true }); } },
     { label: "Document", icon: "doc", onClick: async () => { const f = await pickFiles({ multiple: true }); if (f.length) onAttach(f, { asDocs: true }); } },
     !chat.isGroup || true ? { label: "Poll", icon: "poll", onClick: onPoll } : null,
     { label: "View once photo", icon: "once", onClick: async () => { const f = await pickFiles({ accept: "image/*" }); if (f.length) onAttach(f.slice(0, 1), { viewOnce: true }); } },
@@ -491,14 +492,15 @@ function ChatDialogs({ dialog, close, chat, chats, other, replyTo, clearReply, o
   return null;
 }
 
-function AttachDialog({ chat, files, asDocs, viewOnce, replyTo, onDone, onClose }) {
+function AttachDialog({ chat, files, asDocs, asStickers, viewOnce, replyTo, onDone, onClose }) {
   const toast = useToast();
   const [caption, setCaption] = useState("");
   const [busy, setBusy] = useState(false);
-  const kinds = files.map((f) => (asDocs ? "doc" : f.type.startsWith("image/") && !/svg|gif/.test(f.type) ? "image" : f.type.startsWith("video/") ? "video" : "doc"));
+  const isWebp = (f) => f.type === "image/webp" || /\.webp$/i.test(f.name);
+  const kinds = files.map((f) => (asDocs ? "doc" : asStickers || (!viewOnce && isWebp(f)) ? "sticker" : f.type.startsWith("image/") && !/svg|gif/.test(f.type) ? "image" : f.type.startsWith("video/") ? "video" : "doc"));
   const previews = useMemo(() => files.map((f, i) => (kinds[i] !== "doc" ? URL.createObjectURL(f) : "")), [files]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => previews.forEach((u) => u && URL.revokeObjectURL(u)), [previews]);
-  const tooBig = files.filter((f, i) => kinds[i] !== "image" && f.size > Blobs.MAX_BYTES);
+  const tooBig = files.filter((f, i) => (kinds[i] === "sticker" ? f.size > Repo.STICKER_MAX_BYTES : kinds[i] !== "image" && f.size > Blobs.MAX_BYTES));
   const send = async () => {
     setBusy(true);
     let failed = 0;
@@ -506,8 +508,10 @@ function AttachDialog({ chat, files, asDocs, viewOnce, replyTo, onDone, onClose 
       const f = files[i];
       const cap = i === 0 ? caption.trim() : "";
       const reply = i === 0 ? replyTo : null;
+      if (tooBig.includes(f)) { failed++; continue; }
       try {
-        if (kinds[i] === "image") await Repo.sendImage(chat, f, cap, reply, !!viewOnce);
+        if (kinds[i] === "sticker") await Repo.sendSticker(chat, f, reply);
+        else if (kinds[i] === "image") await Repo.sendImage(chat, f, cap, reply, !!viewOnce);
         else if (kinds[i] === "video") await Repo.sendVideo(chat, f, cap, reply);
         else await Repo.sendDocument(chat, f, reply);
       } catch (e) { failed++; toast(e?.message || `Couldn't send ${f.name}`); }
@@ -515,21 +519,22 @@ function AttachDialog({ chat, files, asDocs, viewOnce, replyTo, onDone, onClose 
     if (!failed || failed < files.length) onDone(); else setBusy(false);
   };
   return (
-    <Dialog wide title={viewOnce ? "Send a view once photo" : files.length > 1 ? `Send ${files.length} files` : "Send"} onClose={onClose} buttons={<>
+    <Dialog wide title={viewOnce ? "Send a view once photo" : kinds.every((k) => k === "sticker") ? (files.length > 1 ? `Send ${files.length} stickers` : "Send sticker") : files.length > 1 ? `Send ${files.length} files` : "Send"} onClose={onClose} buttons={<>
       <button className="btn ghost" onClick={onClose}>Cancel</button>
       <button className="btn" disabled={busy || tooBig.length === files.length} onClick={send}>{busy ? "Sending…" : "Send"}</button>
     </>}>
       <div style={{ display: "grid", gap: 10, gridTemplateColumns: files.length > 1 ? "repeat(auto-fill, minmax(140px, 1fr))" : "1fr" }}>
         {files.map((f, i) => (
           <div key={i}>
-            {kinds[i] === "image" ? <img className="preview-media" src={previews[i]} alt="" style={files.length > 1 ? { height: 120, width: "100%", objectFit: "cover" } : undefined} />
+            {kinds[i] === "sticker" ? <img className="sticker-img" src={previews[i]} alt="" />
+              : kinds[i] === "image" ? <img className="preview-media" src={previews[i]} alt="" style={files.length > 1 ? { height: 120, width: "100%", objectFit: "cover" } : undefined} />
               : kinds[i] === "video" ? <video className="preview-media" src={previews[i]} controls={files.length === 1} muted style={files.length > 1 ? { height: 120, width: "100%", objectFit: "cover" } : undefined} />
                 : <div className="doc" style={{ cursor: "default" }}><div className="ext">{(f.name.split(".").pop() || "file").slice(0, 4)}</div><div className="info"><div className="fname">{f.name}</div><div className="fsize">{(f.size / 1024 / 1024).toFixed(2)} MB</div></div></div>}
-            {tooBig.includes(f) && <div style={{ color: "var(--danger)", fontSize: 12.5, marginTop: 4 }}>Too big: files up to 5 MB can be sent</div>}
+            {tooBig.includes(f) && <div style={{ color: "var(--danger)", fontSize: 12.5, marginTop: 4 }}>{kinds[i] === "sticker" ? "Too big: stickers up to 1 MB can be sent" : "Too big: files up to 5 MB can be sent"}</div>}
           </div>
         ))}
       </div>
-      {!viewOnce && kinds.some((x) => x !== "doc") && (
+      {!viewOnce && kinds.some((x) => x === "image" || x === "video") && (
         <input className="input" style={{ marginTop: 12 }} placeholder="Add a caption" value={caption} maxLength={1000} autoFocus
           onChange={(e) => setCaption(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !busy) send(); }} />
       )}

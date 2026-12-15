@@ -102,5 +102,7 @@ dependencies {
 
   implementation(libs.coil.compose)
   implementation(libs.coil.network)
+  // Plays animated stickers (animated WebP and GIF).
+  implementation(libs.coil.gif)
   implementation(libs.stream.webrtc)
 }

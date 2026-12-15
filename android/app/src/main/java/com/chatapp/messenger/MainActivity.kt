@@ -62,8 +62,8 @@ import com.chatapp.messenger.ui.status.StatusComposerScreen
 import com.chatapp.messenger.ui.status.StatusViewerScreen
 import com.chatapp.messenger.ui.theme.ChatTheme
 
-/** Something shared into the app from another app (text or an image). */
-data class SharedContent(val text: String?, val image: Uri?)
+/** Something shared into the app from another app: text, photos, or stickers (WebP files). */
+data class SharedContent(val text: String?, val images: List<Uri>)
 
 class MainActivity : androidx.fragment.app.FragmentActivity() {
   companion object {
@@ -120,7 +120,12 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
       val text = intent.getStringExtra(Intent.EXTRA_TEXT)
       val image = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
       else @Suppress("DEPRECATION") intent.getParcelableExtra(Intent.EXTRA_STREAM)
-      if (text != null || image != null) pendingShare.value = SharedContent(text, image)
+      if (text != null || image != null) pendingShare.value = SharedContent(text, listOfNotNull(image))
+    } else if (intent.action == Intent.ACTION_SEND_MULTIPLE) {
+      val text = intent.getStringExtra(Intent.EXTRA_TEXT)
+      val images = (if (Build.VERSION.SDK_INT >= 33) intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
+      else @Suppress("DEPRECATION") intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)).orEmpty().take(30)
+      if (images.isNotEmpty()) pendingShare.value = SharedContent(text, images)
     }
   }
 

@@ -58,6 +58,7 @@ import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Poll
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.LocationOn
@@ -538,7 +539,10 @@ fun ChatScreen(nav: NavController, chatId: String) {
           },
         )
       }
-      if (showEmoji && isMember && !iBlocked) EmojiPanel { e -> text += e }
+      if (showEmoji && isMember && !iBlocked) EmojiStickerPanel(
+        onEmoji = { e -> text += e },
+        onSticker = { uri -> val r = replyTo; replyTo = null; launchUpload { Repo.sendSticker(context, c, uri, r) } },
+      )
     }
   }
 
@@ -631,6 +635,21 @@ fun ChatScreen(nav: NavController, chatId: String) {
         if (!m.deletedForEveryone && m.text.isNotBlank()) SheetAction(Icons.Default.ContentCopy, "Copy") {
           scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("message", m.text))) }
           actionFor = null
+        }
+        if (m.type == "sticker" && !m.deletedForEveryone && m.mediaUrl.isNotBlank()) SheetAction(Icons.Default.BookmarkAdd, "Save sticker") {
+          actionFor = null
+          scope.launch {
+            try {
+              val bytes = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                if (com.chatapp.messenger.data.Blobs.isBlob(m.mediaUrl)) com.chatapp.messenger.data.Blobs.file(m.mediaUrl).readBytes()
+                else error("This sticker can't be saved")
+              }
+              com.chatapp.messenger.data.Stickers.save(context, bytes, com.chatapp.messenger.data.Stickers.mimeOf(bytes) ?: "image/webp")
+              Toast.makeText(context, "Sticker saved. Find it under Stickers next to the emoji.", Toast.LENGTH_SHORT).show()
+            } catch (e: Exception) {
+              Toast.makeText(context, e.localizedMessage ?: "Couldn't save the sticker", Toast.LENGTH_LONG).show()
+            }
+          }
         }
         if (mine && !m.deletedForEveryone) SheetAction(Icons.Default.Info, "Info") { infoMsg = m; actionFor = null }
         if (!m.deletedForEveryone && !m.viewOnce && m.type != "poll") SheetAction(Icons.Default.Shortcut, "Forward") { forwardMsg = m; actionFor = null }
@@ -786,7 +805,7 @@ private fun InfoBar(text: String, onClick: (() -> Unit)? = null) {
 }
 
 @Composable
-private fun EmojiPanel(onPick: (String) -> Unit) {
+internal fun EmojiPanel(onPick: (String) -> Unit) {
   LazyVerticalGrid(
     columns = GridCells.Adaptive(46.dp),
     modifier = Modifier.fillMaxWidth().height(260.dp).background(MaterialTheme.colorScheme.surface),

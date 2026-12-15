@@ -7,6 +7,7 @@ A WhatsApp-style messenger for Android and Windows, built with Kotlin, Jetpack C
 - Google sign-in, then add a phone number so friends can find you; contacts who use the app show up automatically
 - One-to-one and group chats, broadcast lists
 - Photos, videos, voice notes, documents, location and polls
+- Stickers, normal and animated: share them from WhatsApp, link your WhatsApp stickers folder, or save any sticker you receive
 - Reply, react, forward, edit, delete, star, @mentions, view-once and disappearing messages
 - Read receipts, typing and online / last seen (can be hidden)
 - Status updates that disappear after 24 hours
