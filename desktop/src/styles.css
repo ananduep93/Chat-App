@@ -280,3 +280,11 @@ a { color: var(--accent); }
 .status-compose textarea { flex: 1; background: transparent; border: 0; outline: 0; color: #fff; font-size: 30px; text-align: center; padding: 15vh 10vw 0; resize: none; }
 .status-compose textarea::placeholder { color: rgba(255,255,255,.7); }
 .status-compose .bottom { display: flex; align-items: center; gap: 10px; padding: 16px 20px 24px; }
+
+/* Stickers: no bubble, like WhatsApp */
+.msg.sticker .bubble { background: transparent; box-shadow: none; padding: 2px 0; }
+.msg.sticker .bubble::before, .msg.sticker .bubble::after { display: none; }
+.msg.sticker .bubble .meta { float: none; display: flex; width: max-content; margin: 2px 0 0 auto; padding: 1px 8px; border-radius: 10px; background: var(--panel); }
+.msg.sticker .bubble .reply, .msg.sticker .bubble .fwd, .msg.sticker .bubble .sender { background: var(--panel); border-radius: 8px; padding: 4px 8px; margin-bottom: 4px; }
+.sticker-img { display: block; width: 150px; height: 150px; object-fit: contain; }
+.sticker-missing { display: grid; place-items: center; color: var(--muted); }

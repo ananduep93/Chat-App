@@ -289,6 +289,38 @@ export async function sendVideo(chat, file, caption, reply) {
   }, previewOf("video", caption), [staged, t]);
 }
 
+/** Largest sticker we send, so stickers stay quick to load on phones. */
+export const STICKER_MAX_BYTES = 1024 * 1024;
+
+function stickerMime(bytes, fallback) {
+  const s = (a, b) => String.fromCharCode(...bytes.slice(a, b));
+  if (bytes.length > 12 && s(0, 4) === "RIFF" && s(8, 12) === "WEBP") return "image/webp";
+  if (bytes.length > 6 && s(0, 3) === "GIF") return "image/gif";
+  if (bytes.length > 8 && bytes[0] === 0x89 && s(1, 4) === "PNG") return "image/png";
+  return /webp|gif|png/.test(fallback || "") ? fallback : "";
+}
+
+function isAnimatedWebp(bytes) {
+  if (bytes.length < 21) return false;
+  const s = (a, b) => String.fromCharCode(...bytes.slice(a, b));
+  if (s(12, 16) === "VP8X" && (bytes[20] & 0x02)) return true;
+  return s(0, Math.min(bytes.length, 256)).includes("ANIM");
+}
+
+/** Sends a sticker: a WebP (normal or animated), GIF or PNG shown without a bubble, like WhatsApp. */
+export async function sendSticker(chat, file, reply) {
+  if (file.size > STICKER_MAX_BYTES) throw new Error("Stickers up to 1 MB can be sent");
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const mime = stickerMime(bytes, file.type);
+  if (!mime) throw new Error("That file isn't a sticker. Pick a .webp, .gif or .png file.");
+  const animated = mime === "image/gif" || (mime === "image/webp" && isAnimatedWebp(bytes));
+  const staged = await Blobs.stage(bytes, mime, `${uuid()}.${mime.split("/")[1]}`);
+  return sendMessage(chat, {
+    type: "sticker", text: "", mediaUrl: staged.ref, mimeType: mime, fileSize: bytes.length, animated,
+    replyTo: replyMap(reply),
+  }, previewOf("sticker", ""), [staged]);
+}
+
 export async function sendDocument(chat, file, reply) {
   if (file.size > Blobs.MAX_BYTES) throw new Error(`Files up to ${Blobs.MAX_BYTES / 1024 / 1024} MB can be sent`);
   const bytes = new Uint8Array(await file.arrayBuffer());

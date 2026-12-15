@@ -135,6 +135,13 @@ function Poll({ m, members, onVote }) {
   );
 }
 
+/** A sticker, drawn at a fixed size. Animated WebP and GIF play by themselves in the browser. */
+function StickerImage({ refUrl }) {
+  const { url, error } = useBlobUrl(refUrl);
+  if (error) return <div className="sticker-img sticker-missing"><Icon name="emoji" size={32} /></div>;
+  return url ? <img className="sticker-img" src={url} alt="Sticker" draggable={false} /> : <div className="sticker-img" />;
+}
+
 export const Bubble = memo(function Bubble({
   m, chat, first, delivery, senderName, senderSeed, replySender, highlight, mentionNames, selected,
   onMenu, onReply, onReactMenu, onQuote, onViewImage, onViewVideo, onVote, onViewOnce, onReactionsClick,
@@ -158,6 +165,8 @@ export const Bubble = memo(function Bubble({
         <Icon name="once" size={22} />{opened ? "Opened" : mine ? "Photo" : "Photo · click to view once"}
       </div>
     );
+  } else if (m.type === "sticker") {
+    body = <StickerImage refUrl={m.mediaUrl} />;
   } else if (m.type === "image") {
     body = <>
       <div className="media-wrap"><MediaImage refUrl={m.mediaUrl} onOpen={(url) => onViewImage(m, url)} /></div>
@@ -192,16 +201,17 @@ export const Bubble = memo(function Bubble({
     body = <span className="text"><RichText text={m.text} mentionNames={mentionNames} highlight={highlight} /></span>;
   }
 
+  const sticker = m.type === "sticker" && !deleted;
   const overlayMeta = media && !m.text;
   return (
-    <div className={`msg ${mine ? "out" : ""} ${first ? "first" : ""} ${selected ? "selected" : ""} ${reacts.length ? "has-react" : ""}`} id={`m-${m.id}`}
+    <div className={`msg ${mine ? "out" : ""} ${first ? "first" : ""} ${selected ? "selected" : ""} ${reacts.length ? "has-react" : ""} ${sticker ? "sticker" : ""}`} id={`m-${m.id}`}
       onContextMenu={(e) => onMenu(e, m)} onDoubleClick={() => !deleted && onReactMenu.quick(m)}>
       <div className="bubble">
         {chat.isGroup && !mine && first && <div className="sender" style={{ color: avatarColor(senderSeed) }}>{senderName}</div>}
         {m.forwarded && !deleted && <div className="fwd"><Icon name="forward" size={14} />Forwarded</div>}
         {m.replyTo && !deleted && (
           <div className="reply" onClick={() => onQuote(m.replyTo.id)}>
-            <b>{replySender}</b><span>{m.replyTo.text || ({ image: "📷 Photo", video: "🎬 Video", voice: "🎤 Voice message", document: "📄 Document", poll: "📊 Poll", location: "📍 Location" }[m.replyTo.type] || "Message")}</span>
+            <b>{replySender}</b><span>{m.replyTo.text || ({ image: "📷 Photo", video: "🎬 Video", voice: "🎤 Voice message", document: "📄 Document", poll: "📊 Poll", location: "📍 Location", sticker: "🏷️ Sticker" }[m.replyTo.type] || "Message")}</span>
           </div>
         )}
         {body}

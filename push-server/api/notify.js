@@ -43,6 +43,7 @@ function preview(msg) {
     case "poll": return "📊 " + (msg.text || "Poll");
     case "voice": return "🎤 Voice message";
     case "document": return "📄 " + (msg.fileName || "Document");
+    case "sticker": return "🏷️ Sticker";
     case "location": return "📍 Location";
     default: return (msg.text || "").slice(0, 300);
   }

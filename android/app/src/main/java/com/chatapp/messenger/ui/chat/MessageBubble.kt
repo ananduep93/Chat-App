@@ -131,7 +131,10 @@ fun MessageBubble(
     contentAlignment = if (mine) Alignment.CenterEnd else Alignment.CenterStart,
   ) {
     Box {
-      Surface(
+      if (m.type == "sticker" && !m.deletedForEveryone) StickerMessage(
+        m, mine, showSender = isGroup && !mine && first, senderName, replySenderName, delivery,
+        onLongPress, onDoubleTap, onQuoteClick,
+      ) else Surface(
         color = if (mine) colors.bubbleOut else colors.bubbleIn,
         shape = shape, shadowElevation = if (mine) 0.dp else 1.dp,
         modifier = Modifier.widthIn(min = 80.dp, max = 320.dp)
@@ -341,4 +344,59 @@ fun linkify(text: String, highlight: String): AnnotatedString = buildAnnotatedSt
     last = match.range.last + 1
   }
   plain(text.substring(last))
+}
+
+/** A sticker: shown on its own without a bubble, animated if the file is animated. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun StickerMessage(
+  m: Message,
+  mine: Boolean,
+  showSender: Boolean,
+  senderName: String,
+  replySenderName: String,
+  delivery: Delivery,
+  onLongPress: () -> Unit,
+  onDoubleTap: () -> Unit,
+  onQuoteClick: (String) -> Unit,
+) {
+  val colors = LocalChatColors.current
+  val context = LocalContext.current
+  val chip = Modifier.clip(RoundedCornerShape(10.dp)).background(if (mine) colors.bubbleOut else colors.bubbleIn)
+  Column(
+    horizontalAlignment = if (mine) Alignment.End else Alignment.Start,
+    modifier = Modifier.combinedClickable(onClick = {}, onLongClick = onLongPress, onDoubleClick = onDoubleTap),
+  ) {
+    if (showSender) Text(
+      senderName, color = nameColor(m.senderId), fontSize = 13.sp, fontWeight = FontWeight.Medium,
+      maxLines = 1, overflow = TextOverflow.Ellipsis,
+      modifier = chip.padding(horizontal = 8.dp, vertical = 2.dp),
+    )
+    if (m.forwarded) Row(chip.padding(horizontal = 8.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+      Icon(Icons.Default.Shortcut, null, tint = colors.muted, modifier = Modifier.size(14.dp))
+      Text(" Forwarded", fontSize = 12.sp, fontStyle = FontStyle.Italic, color = colors.muted)
+    }
+    m.replyTo?.let { r ->
+      Row(Modifier.padding(top = 2.dp).widthIn(max = 240.dp).then(chip).clickable { onQuoteClick(r.id) }) {
+        Box(Modifier.width(4.dp).height(44.dp).background(nameColor(r.senderId)))
+        Column(Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
+          Text(replySenderName, color = nameColor(r.senderId), fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+          Text(previewOf(r.type, r.text).ifBlank { "Message" }, fontSize = 13.sp, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+      }
+    }
+    AsyncImage(
+      m.mediaUrl, "Sticker", contentScale = ContentScale.Fit,
+      modifier = Modifier.padding(vertical = 2.dp).size(150.dp),
+    )
+    Row(chip.padding(horizontal = 7.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+      if (Repo.uid in m.starredBy) Text("★ ", fontSize = 11.sp, color = colors.muted)
+      if (m.expiresAt > 0) Text("⏱ ", fontSize = 10.sp, color = colors.muted)
+      Text(timeOf(context, m.createdAt), fontSize = 11.sp, color = colors.muted)
+      if (mine) {
+        Spacer(Modifier.width(3.dp))
+        Ticks(delivery, tint = colors.muted)
+      }
+    }
+  }
 }

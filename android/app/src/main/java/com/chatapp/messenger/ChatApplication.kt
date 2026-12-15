@@ -14,7 +14,13 @@ import com.google.firebase.FirebaseApp
 class ChatApplication : Application(), coil3.SingletonImageLoader.Factory {
   // Images saved in the database ("fs://…") are loaded by BlobFetcher.
   override fun newImageLoader(context: coil3.PlatformContext): coil3.ImageLoader =
-    coil3.ImageLoader.Builder(context).components { add(com.chatapp.messenger.data.BlobFetcher.Factory()) }.build()
+    coil3.ImageLoader.Builder(context).components {
+      add(com.chatapp.messenger.data.BlobFetcher.Factory())
+      // Animated stickers: Android's own decoder plays animated WebP and GIF on Android 9+;
+      // older phones get GIF animation and the first frame of animated WebP.
+      if (android.os.Build.VERSION.SDK_INT >= 28) add(coil3.gif.AnimatedImageDecoder.Factory())
+      else add(coil3.gif.GifDecoder.Factory())
+    }.build()
 
   private val handler = android.os.Handler(android.os.Looper.getMainLooper())
   private val heartbeat = object : Runnable {

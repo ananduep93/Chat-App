@@ -30,11 +30,13 @@ import androidx.navigation.NavController
 import com.chatapp.messenger.SharedContent
 import com.chatapp.messenger.data.Repo
 import com.chatapp.messenger.data.Session
+import com.chatapp.messenger.data.Stickers
 import com.chatapp.messenger.ui.common.ChatAvatar
 import com.chatapp.messenger.ui.common.chatTitle
 import kotlinx.coroutines.launch
+import androidx.lifecycle.lifecycleScope
 
-/** Shown when text or a photo is shared into the app from another app. */
+/** Shown when text, photos or stickers are shared into the app from another app. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SharePickerScreen(nav: NavController, content: SharedContent?, onFinished: () -> Unit) {
@@ -54,13 +56,21 @@ fun SharePickerScreen(nav: NavController, content: SharedContent?, onFinished: (
         Row(
           Modifier.fillMaxWidth().clickable {
             onFinished()
-            scope.launch {
-              try {
-                content.image?.let { Repo.sendImage(context, chat, it, content.text.orEmpty(), null) }
-                  ?: content.text?.let { Repo.sendText(chat, it, null) }
-              } catch (e: Exception) {
-                Toast.makeText(context, e.localizedMessage ?: "Couldn't send", Toast.LENGTH_LONG).show()
+            // The activity's scope, so sending carries on after this screen closes.
+            ((context as? androidx.activity.ComponentActivity)?.lifecycleScope ?: scope).launch {
+              if (content.images.isEmpty()) content.text?.let { Repo.sendText(chat, it, null) }
+              var caption = content.text.orEmpty()
+              for (uri in content.images) {
+                try {
+                  // WebP files (what WhatsApp uses for stickers, still or animated) go as stickers.
+                  if (Stickers.looksLikeSticker(context, uri)) Repo.sendSticker(context, chat, uri, null)
+                  else { Repo.sendImage(context, chat, uri, caption, null); caption = "" }
+                } catch (e: Exception) {
+                  Toast.makeText(context, e.localizedMessage ?: "Couldn't send", Toast.LENGTH_LONG).show()
+                }
               }
+              // A sticker-only share with text: send the text too.
+              if (caption.isNotBlank() && content.images.isNotEmpty()) Repo.sendText(chat, caption, null)
             }
             nav.navigate("chat/${chat.id}") { popUpTo("home") }
           }.padding(horizontal = 16.dp, vertical = 10.dp),
