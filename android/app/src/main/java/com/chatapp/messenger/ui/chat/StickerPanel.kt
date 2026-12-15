@@ -75,7 +75,14 @@ private sealed interface TrayItem {
   data class Header(val title: String) : TrayItem
   data class Saved(val file: File) : TrayItem
   data class Folder(val sticker: Stickers.FolderSticker) : TrayItem
+  data class Note(val text: String) : TrayItem
 }
+
+/** Shown when the linked WhatsApp folder has no stickers in it. */
+private const val EMPTY_FOLDER_HELP =
+  "No sticker files in this folder yet. Sticker packs you add in WhatsApp stay inside WhatsApp, where other apps " +
+    "can't read them. To bring one over, send the sticker once in any WhatsApp chat (your own \"Message yourself\" " +
+    "chat works), then tap Refresh here. You can also share a sticker to Chat App, or tap + to add sticker files."
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -86,6 +93,9 @@ private fun StickerTray(onSticker: (Uri) -> Unit) {
   val saved by Stickers.saved.collectAsState()
   var linked by remember { mutableStateOf(Stickers.linkedFolder(context)) }
   var folder by remember { mutableStateOf<List<Stickers.FolderSticker>>(emptyList()) }
+  var folderName by remember { mutableStateOf("") }
+  var folderError by remember { mutableStateOf<String?>(null) }
+  var announce by remember { mutableStateOf(false) }
   var loading by remember { mutableStateOf(false) }
   var reload by remember { mutableIntStateOf(0) }
   var removeFile by remember { mutableStateOf<File?>(null) }
@@ -93,16 +103,26 @@ private fun StickerTray(onSticker: (Uri) -> Unit) {
 
   LaunchedEffect(Unit) { Stickers.refresh(context) }
   LaunchedEffect(linked, reload) {
-    if (linked == null) { folder = emptyList(); return@LaunchedEffect }
+    if (linked == null) { folder = emptyList(); folderName = ""; folderError = null; return@LaunchedEffect }
     loading = true
-    folder = Stickers.listFolder(context)
+    val result = Stickers.listFolder(context)
+    folder = result.stickers
+    folderName = result.folderName
+    folderError = result.error
     loading = false
+    if (announce) {
+      announce = false
+      val n = result.stickers.size
+      Toast.makeText(context, result.error ?: if (n == 0) "No stickers found in \"${result.folderName}\"" else "$n sticker${if (n == 1) "" else "s"} from WhatsApp", Toast.LENGTH_SHORT).show()
+    }
   }
 
   val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
     if (tree != null) {
       Stickers.linkFolder(context, tree)
+      announce = true
       linked = Stickers.linkedFolder(context)
+      reload++
       if (linked == null) Toast.makeText(context, "Couldn't open that folder", Toast.LENGTH_LONG).show()
     }
   }
@@ -121,7 +141,14 @@ private fun StickerTray(onSticker: (Uri) -> Unit) {
 
   val items = buildList {
     if (saved.isNotEmpty()) { add(TrayItem.Header("Saved and recent")); saved.forEach { add(TrayItem.Saved(it)) } }
-    if (folder.isNotEmpty()) { add(TrayItem.Header("From WhatsApp")); folder.forEach { add(TrayItem.Folder(it)) } }
+    if (linked != null && !loading) {
+      add(TrayItem.Header(if (folderName.isBlank()) "From WhatsApp" else "From WhatsApp ($folderName)"))
+      when {
+        folderError != null -> add(TrayItem.Note(folderError!!))
+        folder.isEmpty() -> add(TrayItem.Note(EMPTY_FOLDER_HELP))
+        else -> folder.forEach { add(TrayItem.Folder(it)) }
+      }
+    }
   }
 
   Column(Modifier.fillMaxWidth().height(300.dp)) {
@@ -130,7 +157,7 @@ private fun StickerTray(onSticker: (Uri) -> Unit) {
         TextButton({ pickFolder.launch(Stickers.whatsAppFolderHint) }) { Text("Show my WhatsApp stickers") }
       } else {
         TextButton({ askUnlink = true }) { Text("WhatsApp folder linked", color = muted, fontSize = 13.sp) }
-        IconButton({ reload++ }) { Icon(Icons.Default.Refresh, "Reload WhatsApp stickers", tint = muted) }
+        IconButton({ announce = true; reload++ }) { Icon(Icons.Default.Refresh, "Reload WhatsApp stickers", tint = muted) }
       }
       Spacer(Modifier.weight(1f))
       IconButton({ pickFiles.launch(arrayOf("image/webp", "image/png", "image/gif")) }) {
@@ -160,6 +187,7 @@ private fun StickerTray(onSticker: (Uri) -> Unit) {
           )
           is TrayItem.Saved -> StickerCell(item.file, onClick = { onSticker(Uri.fromFile(item.file)) }, onLongClick = { removeFile = item.file })
           is TrayItem.Folder -> StickerCell(item.sticker.uri, onClick = { onSticker(item.sticker.uri) }, onLongClick = null)
+          is TrayItem.Note -> Text(item.text, color = muted, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp))
         }
       }
     }
@@ -175,10 +203,10 @@ private fun StickerTray(onSticker: (Uri) -> Unit) {
   }
   if (askUnlink) AlertDialog(
     onDismissRequest = { askUnlink = false },
-    title = { Text("Stop showing WhatsApp stickers?") },
-    text = { Text("Chat App will stop reading the WhatsApp Stickers folder. Your saved stickers stay.") },
-    confirmButton = { TextButton({ Stickers.unlinkFolder(context); linked = null; askUnlink = false }) { Text("Stop") } },
-    dismissButton = { TextButton({ askUnlink = false }) { Text("Cancel") } },
+    title = { Text("WhatsApp stickers folder") },
+    text = { Text(if (folderName.isBlank()) "Pick another folder, or stop reading it. Your saved stickers stay." else "Chat App reads \"$folderName\". Pick another folder, or stop reading it. Your saved stickers stay.") },
+    confirmButton = { TextButton({ askUnlink = false; pickFolder.launch(Stickers.whatsAppFolderHint) }) { Text("Pick another folder") } },
+    dismissButton = { TextButton({ Stickers.unlinkFolder(context); linked = null; askUnlink = false }) { Text("Stop") } },
   )
 }
 
