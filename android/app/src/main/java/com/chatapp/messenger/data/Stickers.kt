@@ -186,33 +186,60 @@ object Stickers {
     prefs(context).edit().remove(KEY_TREE).apply()
   }
 
-  /** Lists the sticker files in the linked folder, newest first. */
-  suspend fun listFolder(context: Context, limit: Int = 400): List<FolderSticker> = withContext(Dispatchers.IO) {
-    val tree = linkedFolder(context) ?: return@withContext emptyList()
-    val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+  /** What the linked folder holds: its name, the stickers found in it (newest first), and any error. */
+  data class FolderResult(val folderName: String, val stickers: List<FolderSticker>, val error: String? = null)
+
+  private val folderColumns = arrayOf(
+    DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+    DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+    DocumentsContract.Document.COLUMN_MIME_TYPE,
+    DocumentsContract.Document.COLUMN_LAST_MODIFIED,
+    DocumentsContract.Document.COLUMN_SIZE,
+  )
+
+  /** Name of the linked folder as Android shows it, like "WhatsApp Stickers". */
+  private fun folderName(context: Context, tree: Uri): String = runCatching {
+    val doc = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+    context.contentResolver.query(doc, arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)
+      ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+  }.getOrNull() ?: DocumentsContract.getTreeDocumentId(tree).substringAfterLast(':').substringAfterLast('/').ifBlank { "folder" }
+
+  /**
+   * Lists the sticker files in the linked folder, newest first. Looks into sub-folders too (a few
+   * levels deep), so it also works when someone picks "WhatsApp" or "Media" instead of
+   * "WhatsApp Stickers", or when WhatsApp keeps stickers in sub-folders.
+   */
+  suspend fun listFolder(context: Context, limit: Int = 400): FolderResult = withContext(Dispatchers.IO) {
+    val tree = linkedFolder(context) ?: return@withContext FolderResult("", emptyList())
+    val name = folderName(context, tree)
     val out = mutableListOf<FolderSticker>()
-    runCatching {
-      context.contentResolver.query(
-        children,
-        arrayOf(
-          DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-          DocumentsContract.Document.COLUMN_DISPLAY_NAME,
-          DocumentsContract.Document.COLUMN_MIME_TYPE,
-          DocumentsContract.Document.COLUMN_LAST_MODIFIED,
-          DocumentsContract.Document.COLUMN_SIZE,
-        ),
-        null, null, null,
-      )?.use { c ->
+    var error: String? = null
+    var visited = 0
+    fun scan(docId: String, depth: Int) {
+      if (visited++ > 60) return // don't wander through a whole phone if a big folder was picked
+      val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, docId)
+      val dirs = mutableListOf<String>()
+      context.contentResolver.query(children, folderColumns, null, null, null)?.use { c ->
         while (c.moveToNext()) {
-          val name = c.getString(1).orEmpty()
+          val childName = c.getString(1).orEmpty()
           val mime = c.getString(2).orEmpty()
+          if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+            if (depth < 4) dirs += c.getString(0)
+            continue
+          }
           val size = if (c.isNull(4)) 0L else c.getLong(4)
-          val isImage = name.lowercase().endsWith(".webp") || mime == "image/webp"
-          if (!isImage || size <= 0 || size > MAX_BYTES) continue
-          out += FolderSticker(DocumentsContract.buildDocumentUriUsingTree(tree, c.getString(0)), name, if (c.isNull(3)) 0 else c.getLong(3))
+          val isSticker = childName.lowercase().endsWith(".webp") || mime == "image/webp"
+          if (!isSticker || size <= 0 || size > MAX_BYTES) continue
+          out += FolderSticker(DocumentsContract.buildDocumentUriUsingTree(tree, c.getString(0)), childName, if (c.isNull(3)) 0 else c.getLong(3))
         }
-      }
+      } ?: run { if (depth == 0) error = "Android didn't let Chat App read that folder. Pick it again." }
+      for (d in dirs) scan(d, depth + 1)
     }
-    out.sortedByDescending { it.modified }.take(limit)
+    try {
+      scan(DocumentsContract.getTreeDocumentId(tree), 0)
+    } catch (e: Exception) {
+      error = "Couldn't read that folder. Pick it again."
+    }
+    FolderResult(name, out.distinctBy { it.uri }.sortedByDescending { it.modified }.take(limit), error)
   }
 }
