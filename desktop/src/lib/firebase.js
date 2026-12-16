@@ -4,7 +4,11 @@ import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager
 import { firebaseConfig, EMULATOR } from "../config.js";
 
 export const configured = !!firebaseConfig;
-export const app = configured ? initializeApp(firebaseConfig) : null;
+// The web app's host forwards /__/auth to Firebase (see vercel.json), so Google sign-in runs on
+// the app's own address. Safari on iPhone blocks the cross-site storage the default needs.
+const sameOriginAuth = !window.desktop && import.meta.env.VITE_AUTH_SAME_ORIGIN === "1" && location.protocol === "https:";
+const config = configured && sameOriginAuth ? { ...firebaseConfig, authDomain: location.host } : firebaseConfig;
+export const app = configured ? initializeApp(config) : null;
 export const auth = app ? initializeAuth(app, { persistence: [indexedDBLocalPersistence, browserLocalPersistence] }) : null;
 // Like the phone app, Firestore keeps an offline copy: chats open instantly and messages
 // written without a connection are sent later.

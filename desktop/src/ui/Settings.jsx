@@ -9,6 +9,7 @@ import { useStore } from "../lib/store.js";
 import { ACCENTS, argbToCss, randomId } from "../lib/util.js";
 import { compressImage, readAsDataUrl } from "../lib/media.js";
 import { Avatar, Icon, IconButton, Dialog, Confirm, Switch, useToast, pickFiles } from "./common.jsx";
+import * as Web from "../lib/web.js";
 
 export const WALLPAPERS = [0, 0xFFD7E3D4, 0xFFF2E7D5, 0xFFCFE0F0, 0xFFF4D9DF, 0xFF2A3942, 0xFF102A24];
 const FONT_SIZES = [[0.9, "Small"], [1, "Medium"], [1.15, "Large"], [1.3, "Extra large"]];
@@ -20,10 +21,33 @@ async function hashPin(salt, pin) {
 
 export async function logOut() {
   try { await Repo.setOnline(false); } catch { /* offline */ }
+  await Web.disablePush();
   stopSession();
   clearLocalData();
   await Blobs.clearCache().catch(() => {});
   await signOut(auth);
+}
+
+/** Web only: whether this phone or browser gets notifications when Chat App is closed. */
+function WebPushRow() {
+  const toast = useToast();
+  const [perm, setPerm] = useState(() => (typeof Notification !== "undefined" ? Notification.permission : "unsupported"));
+  const [busy, setBusy] = useState(false);
+  let text = "Tap to turn on";
+  if (Web.needsHomeScreen) text = "On iPhone, add Chat App to your Home Screen first (Share > Add to Home Screen)";
+  else if (!Web.notificationsSupported) text = "This browser can't show notifications";
+  else if (perm === "denied") text = "Blocked. Allow notifications for this site in your browser settings";
+  else if (perm === "granted") text = Web.pushOn() ? "On, also when Chat App is closed" : "On while Chat App is open";
+  const canTap = !Web.needsHomeScreen && Web.notificationsSupported && perm !== "denied" && !busy;
+  async function tap() {
+    if (!canTap) return;
+    setBusy(true);
+    const r = await Web.enablePush();
+    setBusy(false);
+    setPerm(Notification.permission);
+    if (r === "error") toast("Couldn't turn on notifications. Please try again.");
+  }
+  return <Row icon="bell" title="Notifications on this device" sub={busy ? "Turning on…" : text} onClick={tap} />;
 }
 
 export function LockScreen({ onUnlock }) {
@@ -133,10 +157,12 @@ export function SettingsPanel() {
         <Row icon="send" title="Enter key sends" sub={p.enterToSend ? "Shift+Enter adds a new line" : "Ctrl+Enter sends, Enter adds a new line"} right={<Switch on={p.enterToSend} onChange={(v) => setPref("enterToSend", v)} />} onClick={() => setPref("enterToSend", !p.enterToSend)} />
 
         {sub("Notifications")}
-        <Row icon="bell" title="Message notifications" sub="Shown by Windows while Chat App is running" right={<Switch on={p.notifications} onChange={(v) => setPref("notifications", v)} />} onClick={() => setPref("notifications", !p.notifications)} />
+        <Row icon="bell" title="Message notifications" sub={window.desktop ? "Shown by Windows while Chat App is running" : "Shown on this device"} right={<Switch on={p.notifications} onChange={(v) => setPref("notifications", v)} />} onClick={() => setPref("notifications", !p.notifications)} />
         <Row icon="group" title="Group notifications" right={<Switch on={p.groupNotifications} onChange={(v) => setPref("groupNotifications", v)} />} onClick={() => setPref("groupNotifications", !p.groupNotifications)} />
         <Row icon="chat" title="Show message preview" right={<Switch on={p.notifyPreview} onChange={(v) => setPref("notifyPreview", v)} />} onClick={() => setPref("notifyPreview", !p.notifyPreview)} />
         <Row icon="mic" title="Sounds" sub="A short tone for new messages" right={<Switch on={p.notifySound} onChange={(v) => setPref("notifySound", v)} />} onClick={() => setPref("notifySound", !p.notifySound)} />
+
+        {Web.isWeb && <WebPushRow />}
 
         {window.desktop && <>
           {sub("Windows")}
@@ -153,10 +179,10 @@ export function SettingsPanel() {
         {sub("Account")}
         <Row icon="logout" title="Log out" danger onClick={() => setDialog("logout")} />
         <div style={{ padding: "18px", color: "var(--muted)", fontSize: 12.5, lineHeight: 1.5 }}>
-          Chat App for Windows{info?.version ? ` ${info.version}` : ""}. Same account and chats as the phone app.
+          {window.desktop ? `Chat App for Windows${info?.version ? ` ${info.version}` : ""}` : "Chat App on the web"}. Same account and chats as the phone app.
         </div>
       </div>
-      {dialog === "logout" && <Confirm title="Log out of Chat App on this computer?" text="Your chats stay safe online. You can sign in again with Google." ok="Log out" danger onOk={logOut} onClose={() => setDialog(null)} />}
+      {dialog === "logout" && <Confirm title={window.desktop ? "Log out of Chat App on this computer?" : "Log out of Chat App on this device?"} text="Your chats stay safe online. You can sign in again with Google." ok="Log out" danger onOk={logOut} onClose={() => setDialog(null)} />}
       {dialog === "pin" && <PinDialog onClose={() => setDialog(null)} />}
       {dialog === "unlock" && <Confirm title="Turn off app lock?" text="Chat App will open without a PIN." ok="Turn off" onOk={() => { setPref("appLockHash", ""); setPref("appLockSalt", ""); }} onClose={() => setDialog(null)} />}
     </>

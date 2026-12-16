@@ -247,6 +247,7 @@ export function ChatView({ chat, onClose, onOpen }) {
         onDragLeave={(e) => { if (e.currentTarget === e.target || !e.currentTarget.contains(e.relatedTarget)) setDragging(false); }}
         onDrop={onDrop}>
         <div className="chat-head">
+          <IconButton icon="back" title="Back to chats" className="mobile-only" onClick={onClose} />
           <div onClick={() => setDrawer("info")} style={{ cursor: "pointer" }}>
             <Avatar name={chatTitle(chat)} photo={chatPhoto(chat)} seed={chat.isGroup ? chat.id : other} group={chat.isGroup} size={40} />
           </div>
@@ -399,7 +400,7 @@ function Composer({ chat, replyTo, editing, onCancel, onAttach, onPoll }) {
       const r = await startRecording();
       setRecMs(0);
       setRec(r);
-    } catch { toast("Couldn't use the microphone. Check that Windows lets Chat App use it (Settings > Privacy > Microphone)."); }
+    } catch { toast(window.desktop ? "Couldn't use the microphone. Check that Windows lets Chat App use it (Settings > Privacy > Microphone)." : "Couldn't use the microphone. Allow microphone access for this site in your browser settings."); }
   };
   const stopRec = async (sendIt) => {
     const r = rec;

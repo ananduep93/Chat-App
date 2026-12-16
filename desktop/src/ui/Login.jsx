@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
-import { GoogleAuthProvider, signInWithCredential, signInWithPopup } from "firebase/auth";
+import { GoogleAuthProvider, signInWithCredential, signInWithPopup, signInWithRedirect, getRedirectResult } from "firebase/auth";
 import { auth } from "../lib/firebase.js";
 import * as Repo from "../lib/repo.js";
 import { Icon } from "./common.jsx";
 import { readAsDataUrl } from "../lib/media.js";
+import { isWeb, isIOS, isStandalone } from "../lib/web.js";
 
 const G = (
   <svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true">
@@ -17,6 +18,12 @@ const G = (
 export function SignIn() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+
+  // Web: finish a sign-in that went through a full-page redirect (used on iPhone Home Screen apps).
+  useEffect(() => {
+    if (!isWeb || !auth) return;
+    getRedirectResult(auth).catch((e) => setError(explain(e)));
+  }, []);
 
   useEffect(() => {
     if (!window.desktop) return undefined;
@@ -39,7 +46,19 @@ export function SignIn() {
         if (!r) { setBusy(false); setError("Couldn't open your web browser for the Google sign-in."); }
         // The browser sends the sign-in back; see the listener above.
       } else {
-        await signInWithPopup(auth, new GoogleAuthProvider());
+        const provider = new GoogleAuthProvider();
+        provider.setCustomParameters({ prompt: "select_account" });
+        // An app opened from the iPhone Home Screen can't show pop-ups, so it signs in on the page itself.
+        if (isIOS && isStandalone) { await signInWithRedirect(auth, provider); return; }
+        try {
+          await signInWithPopup(auth, provider);
+        } catch (e) {
+          if (e?.code === "auth/popup-blocked" || e?.code === "auth/operation-not-supported-in-this-environment") {
+            await signInWithRedirect(auth, provider);
+            return;
+          }
+          throw e;
+        }
         setBusy(false);
       }
     } catch (e) {
@@ -54,8 +73,8 @@ export function SignIn() {
         <img className="logo" src="/icon.png" alt="" />
         <h1>Chat App</h1>
         <p>Sign in with the same Google account you use on your phone. Your chats, groups and calls come with you.</p>
-        <button className="gbtn" onClick={start} disabled={busy}>{busy ? <span className="spinner" /> : G}{busy ? "Waiting for your browser…" : "Continue with Google"}</button>
-        {busy && <p style={{ fontSize: 13, marginTop: 14 }}>Finish signing in in the browser window that opened, then come back here.</p>}
+        <button className="gbtn" onClick={start} disabled={busy}>{busy ? <span className="spinner" /> : G}{busy ? (isWeb ? "Signing in…" : "Waiting for your browser…") : "Continue with Google"}</button>
+        {busy && !isWeb && <p style={{ fontSize: 13, marginTop: 14 }}>Finish signing in in the browser window that opened, then come back here.</p>}
         {busy && <button className="btn ghost" onClick={() => setBusy(false)}>Cancel</button>}
         {error && <div className="err">{error}</div>}
       </div>
@@ -68,7 +87,12 @@ function explain(e) {
   if (code === "auth/network-request-failed") return "No internet connection. Check your connection and try again.";
   if (code === "auth/invalid-credential") return "That sign-in expired. Please try again.";
   if (code === "auth/operation-not-allowed") return "Google sign-in is turned off in the Firebase project (Authentication > Sign-in method > Google).";
-  if (code === "auth/unauthorized-domain") return "The Firebase project doesn't allow sign-in from this app yet. Add \"localhost\" under Authentication > Settings > Authorized domains.";
+  if (code === "auth/unauthorized-domain") {
+    return isWeb
+      ? `The Firebase project doesn't allow sign-in from ${location.hostname} yet. Add it under Authentication > Settings > Authorized domains.`
+      : "The Firebase project doesn't allow sign-in from this app yet. Add \"localhost\" under Authentication > Settings > Authorized domains.";
+  }
+  if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") return "Sign-in was closed before it finished. Tap Continue with Google to try again.";
   return e?.message || "Sign-in failed. Please try again.";
 }
 

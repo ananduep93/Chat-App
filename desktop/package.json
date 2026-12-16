@@ -9,6 +9,8 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "build:web": "vite build --mode web",
+    "preview:web": "vite preview --mode web --outDir dist-web --port 47313",
     "start": "npm run build && electron .",
     "dist:win": "npm run build && electron-builder --win nsis --publish never"
   },
