@@ -106,8 +106,9 @@ jobs:
           CHATAPP_TURN_PASS: ${{ secrets.CHATAPP_TURN_PASS }}
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --stacktrace
-          cp app/build/outputs/apk/debug/app-debug.apk ChatApp.apk
+          # The release build opens much faster than a debug build. It is signed with the same key.
+          ./gradlew assembleRelease --stacktrace
+          cp app/build/outputs/apk/release/app-release.apk ChatApp.apk
 
       - name: Create the release, or add the APK to the one that already exists
         id: publish

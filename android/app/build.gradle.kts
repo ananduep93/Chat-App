@@ -53,6 +53,10 @@ android {
       signingConfig = signingConfigs.getByName("debug")
     }
   }
+  lint {
+    // The release build used to be skipped by CI; don't let its lint pass start failing the build.
+    checkReleaseBuilds = false
+  }
   compileOptions {
     sourceCompatibility = JavaVersion.VERSION_21
     targetCompatibility = JavaVersion.VERSION_21

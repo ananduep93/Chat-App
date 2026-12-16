@@ -120,13 +120,18 @@ object Repo {
     ref.set(data, SetOptions.merge()).await()
   }
 
-  suspend fun hasProfile(): Boolean =
-    try {
+  suspend fun hasProfile(): Boolean {
+    // The copy saved on the phone answers at once, so opening the app doesn't wait for the
+    // network. Only a first sign-in (nothing saved yet) asks the server.
+    val cached = runCatching { users().document(uid).get(com.google.firebase.firestore.Source.CACHE).await() }.getOrNull()
+    if (!cached?.getString("name").isNullOrBlank()) return true
+    return try {
       users().document(uid).get().await().getString("name").isNullOrBlank().not()
     } catch (e: com.google.firebase.firestore.FirebaseFirestoreException) {
       // Offline: assume the profile exists so the user can still read cached chats.
       e.code == com.google.firebase.firestore.FirebaseFirestoreException.Code.UNAVAILABLE
     }
+  }
 
   fun updateMe(fields: Map<String, Any>) {
     if (uid.isEmpty()) return
@@ -590,9 +595,14 @@ object Repo {
   }
 
   /** Deletes my statuses older than 24 h (and their photos). Replaces the server clean-up job. */
+  private var lastStatusCleanup = 0L
+
   suspend fun cleanupMyExpiredStatuses() {
     if (uid.isEmpty()) return
     val now = System.currentTimeMillis()
+    // Runs each time the app opens; once an hour is enough (statuses last 24 hours).
+    if (now - lastStatusCleanup < 60 * 60_000) return
+    lastStatusCleanup = now
     runCatching {
       statuses().whereEqualTo("userId", uid).get().await().documents
         .map { it.toStatus() }

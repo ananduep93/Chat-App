@@ -55,10 +55,23 @@ object ContactBook {
     _names.value = readPhoneContacts(context).associate { it.phone to it.name }
   }
 
+  private var lastRefresh = 0L
+
+  /**
+   * Like [refresh], but skips it when the list was read in the last 15 minutes. Used each time
+   * the app opens, so coming back to the app doesn't re-read the whole address book and look up
+   * every number on the server again.
+   */
+  suspend fun refreshIfStale(context: Context) {
+    if (System.currentTimeMillis() - lastRefresh < 15 * 60_000) return
+    refresh(context)
+  }
+
   suspend fun refresh(context: Context) {
     if (!hasPermission(context) || _loading.value) return
     _loading.value = true
     try {
+      lastRefresh = System.currentTimeMillis()
       val contacts = readPhoneContacts(context)
       _names.value = contacts.associate { it.phone to it.name }
       val users = Repo.findUsersByPhones(contacts.map { it.phone })

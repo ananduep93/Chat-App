@@ -25,6 +25,10 @@ object Session {
   private val _chats = MutableStateFlow<List<Chat>>(emptyList())
   val chats: StateFlow<List<Chat>> = _chats
 
+  private val _chatsLoaded = MutableStateFlow(false)
+  /** True once the chat list has been read (from the phone's copy or the server). */
+  val chatsLoaded: StateFlow<Boolean> = _chatsLoaded
+
   private val _users = MutableStateFlow<Map<String, User>>(emptyMap())
   val users: StateFlow<Map<String, User>> = _users
 
@@ -42,6 +46,7 @@ object Session {
       launch {
         Repo.chatsFlow().collect { list ->
           _chats.value = list
+          _chatsLoaded.value = true
           // Tell senders their messages reached this phone (double grey tick).
           for (c in list) {
             val last = c.lastMessage ?: continue
@@ -80,7 +85,7 @@ object Session {
           }
         }
       }
-      launch { ContactBook.refresh(app) }
+      launch { ContactBook.refreshIfStale(app) }
       launch { Repo.cleanupMyExpiredStatuses() }
     }
   }
@@ -107,6 +112,7 @@ object Session {
     paused = false
     _me.value = null
     _chats.value = emptyList()
+    _chatsLoaded.value = false
     _users.value = emptyMap()
   }
 
