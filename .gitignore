@@ -7,3 +7,4 @@ node_modules/
 /desktop/dist/
 /desktop/release/
 /desktop/.env.production
+/desktop/dist-web/

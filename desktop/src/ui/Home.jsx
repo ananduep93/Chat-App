@@ -11,6 +11,7 @@ import { ChatView } from "./Chat.jsx";
 import { UpdatesList } from "./Status.jsx";
 import { CallsList, CallOverlay } from "./Calls.jsx";
 import { SettingsPanel } from "./Settings.jsx";
+import { isWeb } from "../lib/web.js";
 
 export function useTick(ms) {
   const [t, setT] = useState(Date.now());
@@ -38,14 +39,20 @@ export function Home() {
 
   useEffect(() => { session.patch({ openChatId: openId }); }, [openId]);
   useEffect(() => {
-    const h = (e) => { setTab("chats"); setPanel(null); setOpenId(e.detail); };
+    const h = (e) => { setTab("chats"); setPanel(null); showChat(e.detail); };
     window.addEventListener("open-chat", h);
-    return () => window.removeEventListener("open-chat", h);
+    // Web: a tapped notification can open the app at /#chat=<id>.
+    const m = /^#chat=(.+)$/.exec(location.hash);
+    if (isWeb && m) { history.replaceState(null, "", location.pathname); showChat(decodeURIComponent(m[1])); }
+    // Web on a phone: the back button / back swipe closes the open chat instead of leaving the app.
+    const pop = () => { if (!history.state?.chat) setOpenId(""); };
+    if (isWeb) window.addEventListener("popstate", pop);
+    return () => { window.removeEventListener("open-chat", h); window.removeEventListener("popstate", pop); };
   }, []);
   useEffect(() => {
     const k = (e) => {
       if (e.ctrlKey && e.key.toLowerCase() === "n") { e.preventDefault(); setTab("chats"); setPanel("newchat"); }
-      if (e.key === "Escape" && !document.querySelector(".backdrop, .menu, .viewer, .status-view")) setOpenId("");
+      if (e.key === "Escape" && !document.querySelector(".backdrop, .menu, .viewer, .status-view")) closeChat();
     };
     window.addEventListener("keydown", k);
     return () => window.removeEventListener("keydown", k);
@@ -57,17 +64,28 @@ export function Home() {
     return by.size;
   }, [statuses]);
   const openChat = chats.find((c) => c.id === openId);
-  const open = (id) => { setOpenId(id); setTab("chats"); setPanel(null); };
+  const open = (id) => { showChat(id); setTab("chats"); setPanel(null); };
+  function showChat(id) {
+    if (isWeb && id) {
+      if (history.state?.chat) history.replaceState({ chat: id }, "");
+      else history.pushState({ chat: id }, "");
+    }
+    setOpenId(id);
+  }
+  function closeChat() {
+    if (isWeb && history.state?.chat) history.back(); // popstate clears openId
+    else setOpenId("");
+  }
 
   return (
-    <div className="app">
+    <div className={`app ${openChat ? "has-chat" : ""}`}>
       <nav className="rail">
         <RailBtn icon="chat" title="Chats" on={tab === "chats"} count={unreadChats} onClick={() => { setTab("chats"); setPanel(null); }} />
         <RailBtn icon="status" title="Updates" on={tab === "updates"} count={unseen} onClick={() => setTab("updates")} />
         <RailBtn icon="call" title="Calls" on={tab === "calls"} onClick={() => setTab("calls")} />
         <div className="grow" />
         <RailBtn icon="settings" title="Settings" on={tab === "settings"} onClick={() => setTab("settings")} />
-        <button className="rail-btn" title="Profile" onClick={() => { setTab("settings"); }}>
+        <button className="rail-btn rail-profile" title="Profile" onClick={() => { setTab("settings"); }}>
           <Avatar name={me?.name} photo={me?.photoUrl} size={34} seed={uid()} />
         </button>
       </nav>
@@ -84,7 +102,7 @@ export function Home() {
         {tab === "settings" && <SettingsPanel />}
       </aside>
       <main className="main">
-        {openChat ? <ChatView key={openChat.id} chat={openChat} onClose={() => setOpenId("")} onOpen={open} /> : <Welcome />}
+        {openChat ? <ChatView key={openChat.id} chat={openChat} onClose={closeChat} onOpen={open} /> : <Welcome />}
       </main>
       {phase !== "idle" && <CallOverlay />}
     </div>
@@ -105,8 +123,8 @@ function Welcome() {
     <div className="welcome">
       <div>
         <img className="logo" src="/icon.png" alt="" />
-        <h2>Chat App for Windows</h2>
-        <p>Send and receive messages, photos and calls from your laptop.<br />Your chats are the same as on your phone.</p>
+        <h2>{isWeb ? "Chat App on the web" : "Chat App for Windows"}</h2>
+        <p>Send and receive messages, photos and calls from {isWeb ? "this browser" : "your laptop"}.<br />Your chats are the same as on your phone.</p>
         <p style={{ fontSize: 12.5, marginTop: 24 }}>Ctrl+N starts a new chat · Enter sends · Shift+Enter adds a new line</p>
       </div>
     </div>

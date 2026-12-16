@@ -10,6 +10,46 @@ import { ToastHost, useToast, Icon } from "./common.jsx";
 import { SignIn, ProfileSetup } from "./Login.jsx";
 import { Home } from "./Home.jsx";
 import { LockScreen } from "./Settings.jsx";
+import * as Web from "../lib/web.js";
+
+const HINT_KEY = "chatapp.webHintDismissed";
+
+/**
+ * Web only: on iPhone Safari, how to add the app to the Home Screen (needed for notifications);
+ * elsewhere, a button to turn on notifications. Asking needs a tap on iPhone, so it's a button.
+ */
+function WebBar() {
+  const [hidden, setHidden] = useState(() => localStorage.getItem(HINT_KEY) === "1");
+  const [perm, setPerm] = useState(() => (typeof Notification !== "undefined" ? Notification.permission : "unsupported"));
+  const [busy, setBusy] = useState(false);
+  const toast = useToast();
+  useEffect(() => { Web.refreshPush(); }, []);
+  if (!Web.isWeb || hidden) return null;
+  const close = () => { localStorage.setItem(HINT_KEY, "1"); setHidden(true); };
+  if (Web.needsHomeScreen) {
+    return (
+      <div className="web-bar"><Icon name="download" size={18} />
+        <span style={{ flex: 1 }}>Add Chat App to your Home Screen to get notifications: tap <b>Share</b>, then <b>Add to Home Screen</b>.</span>
+        <button className="x" aria-label="Hide" onClick={close}>✕</button></div>
+    );
+  }
+  if (!Web.notificationsSupported || perm === "granted" || perm === "denied") return null;
+  async function turnOn() {
+    setBusy(true);
+    const r = await Web.enablePush();
+    setBusy(false);
+    setPerm(Notification.permission);
+    if (r === "on") toast("Notifications are on");
+    else if (r === "denied") toast("Notifications are blocked. You can allow them in your browser's site settings.");
+    else if (r === "error") toast("Couldn't turn on notifications. Please try again.");
+  }
+  return (
+    <div className="web-bar"><Icon name="bell" size={18} />
+      <span style={{ flex: 1 }}>Get a notification when a message or call comes in.</span>
+      <button onClick={turnOn} disabled={busy}>{busy ? "…" : "Turn on"}</button>
+      <button className="x" aria-label="Hide" onClick={close}>✕</button></div>
+  );
+}
 
 function useTheme() {
   const p = useStore(prefs, (s) => ({ theme: s.theme, accent: s.accent, fontScale: s.fontScale }));
@@ -66,14 +106,17 @@ function Root() {
     window.addEventListener("offline", off);
     const u = window.desktop?.onUpdateStatus((s) => setUpdate(s));
     window.desktop?.setKeepRunning(prefs.get().keepRunning);
-    if (Notification.permission === "default") Notification.requestPermission().catch(() => {});
+    if (Web.isWeb) Web.registerServiceWorker();
+    else if (Notification.permission === "default") Notification.requestPermission().catch(() => {});
     return () => { window.removeEventListener("online", on); window.removeEventListener("offline", off); u?.(); };
   }, []);
 
   if (!configured) {
     return (
       <div className="login"><div className="card"><img className="logo" src="/icon.png" alt="" /><h1>Chat App</h1>
-        <p>This copy of Chat App was built without its Firebase settings, so it can't connect. Build it with the GitHub workflow, which adds them.</p></div></div>
+        <p>{window.desktop
+          ? "This copy of Chat App was built without its Firebase settings, so it can't connect. Build it with the GitHub workflow, which adds them."
+          : "This web version of Chat App doesn't have its Firebase settings yet, so it can't connect. Add VITE_FIREBASE_CONFIG to the web project and build it again."}</p></div></div>
     );
   }
   if (user === undefined || (user && profileOk === null)) {
@@ -90,6 +133,7 @@ function Root() {
         <div className="update-bar"><Icon name="update" size={18} /><span style={{ flex: 1 }}>Version {update.version} is ready.</span>
           <button onClick={() => window.desktop?.installUpdate()}>Restart to update</button></div>
       )}
+      <WebBar />
       <div style={{ flex: 1, minHeight: 0 }}><Home /></div>
     </div>
   );

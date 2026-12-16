@@ -12,8 +12,9 @@
 // itself from Firestore, checks that the caller really sent it, and decides who is notified.
 // Each message or call is notified once (pushLog), so the endpoint can't be used to spam people.
 //
-// Environment variable (set in Vercel, never in the code):
+// Environment variables (set in Vercel, never in the code):
 //   FIREBASE_SERVICE_ACCOUNT  the whole JSON of a Firebase service account key
+//   WEB_ORIGINS               optional: extra web app addresses allowed to call this (CORS)
 
 // Uses the modular firebase-admin API (the old `admin.apps` / `admin.firestore()` style is gone in v14).
 // firebase-admin stays on v13: v14 pulls in an ES-module-only library (jose) that Vercel's Node
@@ -66,7 +67,7 @@ async function firstTime(db, key) {
   }
 }
 
-/** Sends a data message to every phone of a user and removes tokens that no longer work. */
+/** Sends a data message to every phone (and web app) of a user and removes tokens that no longer work. */
 async function sendToUser(db, messaging, uid, data, ttlSeconds) {
   const ref = db.doc(`users/${uid}`);
   const snap = await ref.get();
@@ -76,6 +77,8 @@ async function sendToUser(db, messaging, uid, data, ttlSeconds) {
     tokens,
     data,
     android: { priority: "high", ttl: ttlSeconds * 1000 },
+    // Web app tokens (iPhone Home Screen, Android Chrome, laptop browsers). Phones ignore this.
+    webpush: { headers: { Urgency: "high", TTL: String(ttlSeconds) } },
   });
   const dead = [];
   res.responses.forEach((r, i) => {
@@ -215,7 +218,26 @@ async function onVote(db, uid, chatId, messageId, option) {
   return [200, "voted"];
 }
 
+// The web app (a browser) may call this from another address than the phone apps, so browsers
+// need CORS headers. Allowed: the Chat App web app on Vercel (its live and preview addresses) and
+// any address listed in the WEB_ORIGINS environment variable (comma-separated, e.g. a custom domain).
+// Every request still needs a valid Firebase sign-in token, so this only lets the web app reach it.
+const WEB_APP = /^https:\/\/chat-app-web(-[a-z0-9-]+)?\.vercel\.app$/;
+function allowOrigin(req, res) {
+  const origin = req.headers.origin;
+  if (!origin) return;
+  const extra = (process.env.WEB_ORIGINS || "").split(",").map((s) => s.trim()).filter(Boolean);
+  if (!WEB_APP.test(origin) && !extra.includes(origin)) return;
+  res.setHeader("Access-Control-Allow-Origin", origin);
+  res.setHeader("Vary", "Origin");
+  res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
+  res.setHeader("Access-Control-Allow-Headers", "Authorization, Content-Type");
+  res.setHeader("Access-Control-Max-Age", "86400");
+}
+
 module.exports = async (req, res) => {
+  allowOrigin(req, res);
+  if (req.method === "OPTIONS") return res.status(204).end();
   if (req.method !== "POST") return res.status(405).json({ error: "POST only" });
   try {
     const app = firebase();

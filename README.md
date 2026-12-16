@@ -36,12 +36,33 @@ The Windows app has the same chats, groups, broadcast lists, statuses, calls, po
 
 Firebase settings it needs: `localhost` must be in **Authentication → Settings → Authorized domains** (it is by default). If Google sign-in says the Firebase key only works in the Android app, add a Web app in the Firebase console and save its config as the `FIREBASE_WEB_CONFIG` Actions variable, then rebuild.
 
+### iPhone (web app)
+
+There is no iPhone app, so iPhone users use the web version and add it to the Home Screen:
+
+1. Open the Chat App web address in **Safari**.
+2. Tap **Share** → **Add to Home Screen** → **Add**.
+3. Open Chat App from the Home Screen, sign in with Google, and tap **Turn on** to get notifications (iOS 16.4 or newer).
+
+It works the same way in Chrome on Android and on laptops (Chrome's menu → **Install app**). It is the Windows app's code (`desktop/`) built for the web with `npm run build:web`. The same limits as on Windows apply (no address book, no sending your location). Calls work in the browser while Chat App is open.
+
+Web settings (Vercel project for `desktop/`, see `desktop/vercel.json`):
+
+| Setting | What it is |
+| --- | --- |
+| `VITE_FIREBASE_CONFIG` | Firebase web app config (JSON, or the snippet the Firebase console shows) |
+| `VITE_FIREBASE_VAPID_KEY` | Firebase console → Project settings → Cloud Messaging → Web Push certificates → key pair |
+| `VITE_PUSH_URL` | The push server's `/api/notify` address |
+| `VITE_AUTH_SAME_ORIGIN` | `1` to run Google sign-in on the web app's own address (needed for iPhone). Then add `https://<web address>/__/auth/handler` to the Google OAuth client's redirect URIs |
+
+Also add the web address under Firebase **Authentication → Settings → Authorized domains**. A custom domain must be added to the push server's `WEB_ORIGINS` setting.
+
 ## Project structure
 
 | Folder | What it is |
 | --- | --- |
 | `android/` | The Android app (main project) |
-| `desktop/` | The Windows app (Electron + React, same Firebase project) |
+| `desktop/` | The Windows app (Electron + React, same Firebase project), also built as the web app for iPhone |
 | `firebase/` | Firestore and Storage security rules, indexes, optional Cloud Functions |
 | `push-server/` | Small Vercel function that sends push notifications for free ([setup](push-server/README.md)) |
 | `.github/workflows/` | Builds the APK and the Windows installer, and publishes releases |

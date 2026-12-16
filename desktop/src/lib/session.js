@@ -4,6 +4,7 @@ import { uid } from "./firebase.js";
 import * as Repo from "./repo.js";
 import { prefs } from "./prefs.js";
 import { previewOf } from "./util.js";
+import * as Web from "./web.js";
 import { prepareIncoming, markStatus, isBusy, call } from "./calls.js";
 import { tones } from "./tones.js";
 
@@ -90,9 +91,11 @@ function maybeNotify(chats) {
     if (p.notifySound) tones.message();
     if (!focused) window.desktop?.flash(true);
     try {
-      const n = new Notification(title, { body, tag: c.id, silent: true, icon: "/icon.png" });
-      n.onclick = () => { window.desktop?.focusWindow(); window.dispatchEvent(new CustomEvent("open-chat", { detail: c.id })); };
-    } catch { /* notifications off in Windows */ }
+      // In the web app, a push to this browser shows it when the page is hidden (and always on iPhone).
+      if (Web.isWeb && Web.pushOn() && (Web.isIOS || document.visibilityState !== "visible")) continue;
+      Web.showNotification(title, { body, tag: c.id, silent: true, icon: "/icons/icon-192.png", data: { chatId: c.id } },
+        () => { window.desktop?.focusWindow(); window.dispatchEvent(new CustomEvent("open-chat", { detail: c.id })); });
+    } catch { /* notifications off */ }
   }
 }
 
@@ -123,10 +126,10 @@ export function start() {
       if (c.createdAt && now - c.createdAt > 60000) { markStatus(c.id, "missed"); continue; }
       if (isBusy()) { markStatus(c.id, "busy"); continue; }
       prepareIncoming(c.id, c.callerId, c.video);
-      try {
-        const n = new Notification(`Incoming ${c.video ? "video" : "voice"} call`, { body: nameOf(c.callerId, "Someone"), tag: `call-${c.id}`, silent: true, requireInteraction: true, icon: "/icon.png" });
-        n.onclick = () => window.desktop?.focusWindow();
-      } catch {}
+      if (!(Web.isWeb && Web.pushOn() && (Web.isIOS || document.visibilityState !== "visible"))) {
+        Web.showNotification(`Incoming ${c.video ? "video" : "voice"} call`, { body: nameOf(c.callerId, "Someone"), tag: `call-${c.id}`, silent: true, requireInteraction: true, icon: "/icons/icon-192.png" },
+          () => window.desktop?.focusWindow());
+      }
     }
   }));
   Repo.cleanupMyExpiredStatuses();

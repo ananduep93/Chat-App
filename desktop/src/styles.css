@@ -288,3 +288,47 @@ a { color: var(--accent); }
 .msg.sticker .bubble .reply, .msg.sticker .bubble .fwd, .msg.sticker .bubble .sender { background: var(--panel); border-radius: 8px; padding: 4px 8px; margin-bottom: 4px; }
 .sticker-img { display: block; width: 150px; height: 150px; object-fit: contain; }
 .sticker-missing { display: grid; place-items: center; color: var(--muted); }
+
+/* ---------- Web app on phones (iPhone / Android "Add to Home Screen") ---------- */
+.mobile-only { display: none; }
+.web-bar { background: color-mix(in srgb, var(--accent) 12%, var(--panel)); color: var(--text); padding: 8px 12px; display: flex; align-items: center; gap: 10px; font-size: 13.5px; line-height: 1.35; border-bottom: 1px solid var(--line); padding-top: max(8px, env(safe-area-inset-top)); }
+.web-bar svg { color: var(--accent); flex: none; }
+.web-bar button { background: var(--accent); color: #fff; border: 0; border-radius: 14px; padding: 5px 14px; font-weight: 600; cursor: pointer; flex: none; }
+.web-bar button.x { background: transparent; color: var(--muted); padding: 4px 6px; font-weight: 400; }
+html { -webkit-text-size-adjust: 100%; }
+
+@media (max-width: 760px) {
+  html, body, #root { height: 100dvh; overflow: hidden; overscroll-behavior: none; }
+  body { -webkit-tap-highlight-color: transparent; }
+  .mobile-only { display: grid; }
+  .app { flex-direction: column-reverse; }
+  /* Tabs move to a bar at the bottom, like the phone app. */
+  .rail { width: 100%; flex-direction: row; justify-content: space-around; border-right: 0; border-top: 1px solid var(--line); padding: 4px 8px calc(4px + env(safe-area-inset-bottom)); gap: 0; flex: none; }
+  .rail .grow, .rail .rail-profile { display: none; }
+  .rail-btn { width: 56px; height: 44px; }
+  .sidebar { width: 100%; min-width: 0; max-width: none; flex: 1; min-height: 0; border-right: 0; padding-top: env(safe-area-inset-top); }
+  .main { display: none; }
+  /* With a chat open, it fills the screen; the back button returns to the list. */
+  .app.has-chat .rail, .app.has-chat .sidebar { display: none; }
+  .app.has-chat .main { display: flex; flex: 1; min-height: 0; }
+  .chat-head { padding: 0 6px 0 2px; gap: 8px; height: calc(56px + env(safe-area-inset-top)); padding-top: env(safe-area-inset-top); }
+  .chat-head .icon-btn { width: 36px; height: 36px; }
+  .messages { padding: 10px 10px 6px; }
+  .composer { padding: 6px 8px calc(6px + env(safe-area-inset-bottom)); }
+  /* 16px stops iPhone Safari zooming in when a text box is tapped. */
+  .composer textarea, .search input, input, textarea, select { font-size: 16px; }
+  .drawer { position: fixed; inset: 0; width: auto; z-index: 40; border-left: 0; padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom); }
+  .dialog, .dialog.wide { width: 94vw; max-height: 86dvh; }
+  .menu { max-width: 92vw; }
+  .viewer .vt, .status-view .bars { padding-top: max(12px, env(safe-area-inset-top)); }
+  .viewer .cap, .status-view .foot { padding-bottom: max(14px, env(safe-area-inset-bottom)); }
+  .call .local { width: 110px; top: calc(12px + env(safe-area-inset-top)); right: 12px; }
+  .call .controls { bottom: calc(28px + env(safe-area-inset-bottom)); gap: 16px; }
+  .call .info { margin-top: calc(10vh + env(safe-area-inset-top)); }
+  .login { padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
+  .login .card { padding: 28px 22px; }
+  .offline-bar, .update-bar { padding-top: max(6px, env(safe-area-inset-top)); }
+  .sticker-img { width: 120px; height: 120px; }
+  .status-compose textarea { font-size: 24px; }
+  .status-view .content .txt { font-size: 24px; padding: 24px; }
+}
