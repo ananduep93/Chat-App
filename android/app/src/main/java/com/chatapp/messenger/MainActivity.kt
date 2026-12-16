@@ -71,6 +71,7 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
   }
 
   private val pendingChat = mutableStateOf<String?>(null)
+  private var signedInDone = false
   val pendingShare = mutableStateOf<SharedContent?>(null)
 
   private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -82,6 +83,9 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
     enableEdgeToEdge()
     readIntent(intent)
     val configured = Repo.isConfigured(this)
+    // Already signed in: start reading the chat list now, while the screen is being drawn, so the
+    // chats (from the copy saved on the phone) are there as soon as the home screen shows.
+    if (configured && Repo.auth.currentUser != null) Session.start(lifecycleScope, this)
     setContent {
       val theme by Prefs.theme.collectAsState()
       val accent by Prefs.accent.collectAsState()
@@ -132,6 +136,9 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
   /** Called once the user is signed in with a profile. */
   fun onSignedIn() {
     Session.start(lifecycleScope, this)
+    // The home screen runs this each time you come back to it; the rest is needed once.
+    if (signedInDone) return
+    signedInDone = true
     com.chatapp.messenger.push.SyncService.start(this)
     Repo.refreshPushToken()
     Repo.setOnline(true)

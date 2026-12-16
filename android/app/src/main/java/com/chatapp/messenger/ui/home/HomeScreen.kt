@@ -239,18 +239,21 @@ private fun ChatsTab(nav: NavController, archived: Boolean, onOpenArchived: () -
   val me = Repo.uid
 
   // Direct chats with no messages yet stay hidden until someone writes.
-  val visible = chats.filter { it.isGroup || it.lastMessage != null }
-  val archivedCount = visible.count { me in it.archivedBy }
-  val list = visible
-    .filter { (me in it.archivedBy) == archived }
-    .filter {
-      when (filter) {
-        "unread" -> (it.unread[me] ?: 0) > 0
-        "groups" -> it.isGroup
-        else -> true
+  val loaded by Session.chatsLoaded.collectAsState()
+  val visible = remember(chats) { chats.filter { it.isGroup || it.lastMessage != null } }
+  val archivedCount = remember(visible) { visible.count { me in it.archivedBy } }
+  val list = remember(visible, archived, filter) {
+    visible
+      .filter { (me in it.archivedBy) == archived }
+      .filter {
+        when (filter) {
+          "unread" -> (it.unread[me] ?: 0) > 0
+          "groups" -> it.isGroup
+          else -> true
+        }
       }
-    }
-    .sortedWith(compareByDescending<Chat> { me in it.pinnedBy }.thenByDescending { it.lastMessage?.ts ?: it.updatedAt })
+      .sortedWith(compareByDescending<Chat> { me in it.pinnedBy }.thenByDescending { it.lastMessage?.ts ?: it.updatedAt })
+  }
 
   LazyColumn(Modifier.fillMaxSize()) {
     if (!archived) item {
@@ -271,7 +274,7 @@ private fun ChatsTab(nav: NavController, archived: Boolean, onOpenArchived: () -
         Text("$archivedCount", color = Brand, fontSize = 13.sp)
       }
     }
-    if (list.isEmpty()) item {
+    if (list.isEmpty() && loaded) item {
       Text(
         if (archived) "No archived chats" else "Tap + to start a chat with your contacts",
         color = LocalChatColors.current.muted, modifier = Modifier.fillMaxWidth().padding(40.dp),

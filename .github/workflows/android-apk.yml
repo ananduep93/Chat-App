@@ -1,5 +1,7 @@
-# Builds a debug APK of the Android app on every push (main and other branches).
-# Download it from the Actions tab: open the latest run, then "chat-app-debug-apk" under Artifacts.
+# Builds the Android app's APK on every push (main and other branches). It is the release build
+# (faster than a debug build, which skips Android's start-up optimisations), signed with the same
+# debug key as before, so it still installs over the app already on a phone.
+# Download it from the Actions tab: open the latest run, then "chat-app-apk" under Artifacts.
 # Without the GOOGLE_SERVICES_JSON secret the code is still compiled (to catch mistakes), but no
 # APK is uploaded, because an APK without it can't sign in.
 #
@@ -68,7 +70,7 @@ jobs:
           echo "Fingerprints of the key this APK is signed with:"
           keytool -list -v -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android | grep -E "SHA1|SHA256"
 
-      - name: Build debug APK
+      - name: Build APK
         env:
           CHATAPP_PUSH_URL: ${{ vars.CHATAPP_PUSH_URL }}
           CHATAPP_TURN_URLS: ${{ vars.CHATAPP_TURN_URLS }}
@@ -76,11 +78,11 @@ jobs:
           CHATAPP_TURN_PASS: ${{ secrets.CHATAPP_TURN_PASS }}
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --stacktrace
+          ./gradlew assembleRelease --stacktrace
 
       - uses: actions/upload-artifact@v4
         if: steps.firebase.outputs.ready == 'true'
         with:
-          name: chat-app-debug-apk
-          path: android/app/build/outputs/apk/debug/*.apk
+          name: chat-app-apk
+          path: android/app/build/outputs/apk/release/*.apk
           if-no-files-found: error

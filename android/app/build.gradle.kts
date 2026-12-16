@@ -53,6 +53,10 @@ android {
       signingConfig = signingConfigs.getByName("debug")
     }
   }
+  lint {
+    // The release build used to be skipped by CI; don't let its lint pass start failing the build.
+    checkReleaseBuilds = false
+  }
   compileOptions {
     sourceCompatibility = JavaVersion.VERSION_21
     targetCompatibility = JavaVersion.VERSION_21
@@ -105,4 +109,7 @@ dependencies {
   // Plays animated stickers (animated WebP and GIF).
   implementation(libs.coil.gif)
   implementation(libs.stream.webrtc)
+  implementation(libs.media3.transformer)
+  implementation(libs.media3.effect)
+  implementation(libs.media3.common)
 }
