@@ -327,32 +327,42 @@ object Repo {
     )
   }
 
+  /**
+   * Sends a video from the camera or the gallery. A clip that is already small enough is sent as
+   * it is; a bigger one is first made smaller on the phone (see [VideoCompress]).
+   */
   suspend fun sendVideo(context: Context, chat: Chat, uri: Uri, caption: String, reply: Message?) {
     val info = Media.fileInfo(context, uri)
-    require(info.size <= Blobs.MAX_BYTES) { "Videos up to ${Blobs.MAX_BYTES / 1024 / 1024} MB can be sent. Try a shorter clip." }
-    val (bytes, thumbBytes, duration) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-      val b = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: error("Couldn't read the video")
+    val probe = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { VideoCompress.probe(context, uri) }
+    val asIs = info.size in 1..Blobs.MAX_BYTES.toLong()
+    val bytes = if (asIs) {
+      kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: error("Couldn't read the video")
+      }
+    } else VideoCompress.shrink(context, uri, probe)
+    val mime = if (asIs) info.mime.takeIf { it.startsWith("video/") } ?: "video/mp4" else "video/mp4"
+    val name = if (asIs && info.name != "file") info.name else "VID_${System.currentTimeMillis()}.mp4"
+    val thumbBytes = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
       val r = android.media.MediaMetadataRetriever()
       try {
         r.setDataSource(context, uri)
-        val d = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-        val frame = r.getFrameAtTime(0)
-        val t = frame?.let { bmp ->
+        r.getFrameAtTime(0)?.let { bmp ->
           val scale = 480f / maxOf(bmp.width, bmp.height).coerceAtLeast(1)
           val small = if (scale < 1f) android.graphics.Bitmap.createScaledBitmap(bmp, (bmp.width * scale).toInt(), (bmp.height * scale).toInt(), true) else bmp
           java.io.ByteArrayOutputStream().also { small.compress(android.graphics.Bitmap.CompressFormat.JPEG, 70, it) }.toByteArray()
         }
-        Triple(b, t, d)
+      } catch (_: Exception) {
+        null
       } finally { runCatching { r.release() } }
     }
-    val file = Blobs.stage(bytes, info.mime.ifBlank { "video/mp4" }, info.name.ifBlank { "${UUID.randomUUID()}.mp4" })
+    val file = Blobs.stage(bytes, mime, name)
     val thumb = thumbBytes?.let { Blobs.stage(it, "image/jpeg", "${UUID.randomUUID()}.jpg") }
     sendMessage(
       chat,
       mapOf(
         "type" to "video", "text" to caption, "mediaUrl" to file.ref, "thumbUrl" to (thumb?.ref ?: ""),
-        "fileName" to info.name, "fileSize" to info.size, "mimeType" to info.mime.ifBlank { "video/mp4" },
-        "durationMs" to duration, "replyTo" to reply?.toReplyMap(),
+        "fileName" to name, "fileSize" to bytes.size.toLong(), "mimeType" to mime,
+        "durationMs" to probe.durationMs, "replyTo" to reply?.toReplyMap(),
       ),
       previewOf("video", caption), file, thumb,
     )

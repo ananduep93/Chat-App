@@ -153,10 +153,11 @@ fun PollContent(m: Message, onVote: (Int) -> Unit, meta: @Composable (Color) -> 
 
 @Composable
 fun VideoContent(m: Message, meta: @Composable (Color) -> Unit) {
-  val context = LocalContext.current
+  var playing by remember { mutableStateOf(false) }
+  if (playing) VideoViewerDialog(m) { playing = false }
   Box(
     Modifier.width(260.dp).height(200.dp).clip(RoundedCornerShape(14.dp)).background(Color.Black)
-      .clickable { Blobs.open(context, m.mediaUrl, m.fileName.ifBlank { "video.mp4" }, m.mimeType.ifBlank { "video/mp4" }) },
+      .clickable { playing = true },
     contentAlignment = Alignment.Center,
   ) {
     if (m.thumbUrl.isNotBlank()) AsyncImage(m.thumbUrl, "Video", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())

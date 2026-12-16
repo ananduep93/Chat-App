@@ -105,4 +105,7 @@ dependencies {
   // Plays animated stickers (animated WebP and GIF).
   implementation(libs.coil.gif)
   implementation(libs.stream.webrtc)
+  implementation(libs.media3.transformer)
+  implementation(libs.media3.effect)
+  implementation(libs.media3.common)
 }

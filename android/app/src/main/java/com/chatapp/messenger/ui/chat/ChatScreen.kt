@@ -195,6 +195,8 @@ fun ChatScreen(nav: NavController, chatId: String) {
   var deleteMsg by remember { mutableStateOf<Message?>(null) }
   var viewImage by remember { mutableStateOf<String?>(null) }
   var pendingImage by remember { mutableStateOf<Uri?>(null) }
+  var pendingVideo by remember { mutableStateOf<Uri?>(null) }
+  var cameraChoice by remember { mutableStateOf(false) }
   var showEmoji by remember { mutableStateOf(false) }
   var showAttach by remember { mutableStateOf(false) }
   var menu by remember { mutableStateOf(false) }
@@ -311,19 +313,48 @@ fun ChatScreen(nav: NavController, chatId: String) {
     }
   }
   val pickVideo = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-    if (uri != null) { val r = replyTo; replyTo = null; launchUpload { Repo.sendVideo(context, c, uri, "", r) } }
+    if (uri != null) pendingVideo = uri
   }
   val pickDoc = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
     if (uri != null) { val r = replyTo; replyTo = null; launchUpload { Repo.sendDocument(context, c, uri, r) } }
   }
   var cameraUri by remember { mutableStateOf<Uri?>(null) }
+  var cameraVideoFile by remember { mutableStateOf<String?>(null) }
+  var cameraVideo by remember { mutableStateOf(false) }
   val takePhoto = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok -> if (ok) pendingImage = cameraUri }
+  // Record a clip with the phone's camera app, then show it with a caption box before sending.
+  val recordVideo = rememberLauncherForActivityResult(com.chatapp.messenger.data.RecordVideo()) { res ->
+    val f = cameraVideoFile?.let { File(it) }
+    when {
+      !res.ok -> f?.delete()
+      f != null && f.length() > 0 -> pendingVideo = cameraUri
+      res.returned != null -> pendingVideo = res.returned
+      else -> Toast.makeText(context, "Couldn't record the video", Toast.LENGTH_SHORT).show()
+    }
+  }
   fun openCamera() {
-    val f = File(context.cacheDir, "camera_${System.currentTimeMillis()}.jpg")
-    cameraUri = FileProvider.getUriForFile(context, context.packageName + ".files", f)
-    takePhoto.launch(cameraUri!!)
+    try {
+      if (cameraVideo) {
+        val f = File(context.cacheDir, "camera_${System.currentTimeMillis()}.mp4")
+        cameraVideoFile = f.absolutePath
+        cameraUri = FileProvider.getUriForFile(context, context.packageName + ".files", f)
+        recordVideo.launch(cameraUri!!)
+      } else {
+        val f = File(context.cacheDir, "camera_${System.currentTimeMillis()}.jpg")
+        cameraUri = FileProvider.getUriForFile(context, context.packageName + ".files", f)
+        takePhoto.launch(cameraUri!!)
+      }
+    } catch (_: android.content.ActivityNotFoundException) {
+      Toast.makeText(context, "No camera app found on this phone", Toast.LENGTH_LONG).show()
+    }
   }
   val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { if (it) openCamera() }
+  fun startCamera(video: Boolean) {
+    cameraChoice = false
+    cameraVideo = video
+    if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) openCamera()
+    else cameraPermission.launch(Manifest.permission.CAMERA)
+  }
   val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
     if (it) Toast.makeText(context, "Hold the mic button to record", Toast.LENGTH_SHORT).show()
   }
@@ -434,7 +465,17 @@ fun ChatScreen(nav: NavController, chatId: String) {
       Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()
         .background(if (wallpaper != 0L) Color(wallpaper) else colors.chatBackground),
     ) {
-      if (uploads > 0) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Brand)
+      if (uploads > 0) {
+        val videoProgress by com.chatapp.messenger.data.VideoCompress.progress.collectAsState()
+        val vp = videoProgress
+        if (vp != null) {
+          LinearProgressIndicator({ vp / 100f }, Modifier.fillMaxWidth(), color = Brand)
+          Text(
+            "Preparing video… $vp%", fontSize = 12.sp, color = colors.muted,
+            modifier = Modifier.fillMaxWidth().background(colors.chatBackground.copy(alpha = 0.85f)).padding(horizontal = 12.dp, vertical = 2.dp),
+          )
+        } else LinearProgressIndicator(Modifier.fillMaxWidth(), color = Brand)
+      }
       Box(Modifier.weight(1f)) {
         if (wallpaperImage != null) AsyncImage(
           model = wallpaperImage, contentDescription = null, contentScale = ContentScale.Crop,
@@ -514,10 +555,7 @@ fun ChatScreen(nav: NavController, chatId: String) {
           showEmoji = showEmoji,
           onEmojiToggle = { showEmoji = !showEmoji; if (showEmoji) keyboard?.hide() else keyboard?.show() },
           onAttach = { showAttach = true },
-          onCamera = {
-            if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) openCamera()
-            else cameraPermission.launch(Manifest.permission.CAMERA)
-          },
+          onCamera = { cameraChoice = true },
           onSend = { send() },
           hasMic = hasMic,
           onAskMic = { micPermission.launch(Manifest.permission.RECORD_AUDIO) },
@@ -553,8 +591,7 @@ fun ChatScreen(nav: NavController, chatId: String) {
       AttachOption(Icons.AutoMirrored.Filled.InsertDriveFile, "Document", Color(0xFF1976F3)) { showAttach = false; pickDoc.launch(arrayOf("*/*")) }
       AttachOption(Icons.Default.CameraAlt, "Camera", Color(0xFFFF2E74)) {
         showAttach = false
-        if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) openCamera()
-        else cameraPermission.launch(Manifest.permission.CAMERA)
+        cameraChoice = true
       }
       AttachOption(Icons.Default.Image, "Photos", Color(0xFF00B8A9)) {
         showAttach = false; pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
@@ -604,6 +641,22 @@ fun ChatScreen(nav: NavController, chatId: String) {
     },
     dismissButton = { TextButton({ askLocation = false }) { Text("Cancel") } },
   )
+
+  // Camera: take a photo or record a video.
+  if (cameraChoice) ModalBottomSheet(onDismissRequest = { cameraChoice = false }) {
+    Row(Modifier.fillMaxWidth().padding(16.dp, 8.dp, 16.dp, 32.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+      AttachOption(Icons.Default.CameraAlt, "Photo", Color(0xFFFF2E74)) { startCamera(video = false) }
+      AttachOption(Icons.Default.Videocam, "Video", Color(0xFFF97316)) { startCamera(video = true) }
+    }
+  }
+
+  pendingVideo?.let { uri ->
+    VideoSendDialog(uri, onDismiss = { pendingVideo = null }) { caption ->
+      pendingVideo = null
+      val r = replyTo; replyTo = null
+      launchUpload { Repo.sendVideo(context, c, uri, caption, r) }
+    }
+  }
 
   pendingImage?.let { uri ->
     ImageSendDialog(uri, onDismiss = { pendingImage = null }) { caption, once ->
@@ -841,6 +894,31 @@ fun ImageViewer(url: String, onClose: () -> Unit) {
     Box(Modifier.fillMaxSize().background(Color.Black).clickable(onClick = onClose), contentAlignment = Alignment.Center) {
       AsyncImage(url, "Photo", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
       IconButton(onClose, Modifier.align(Alignment.TopStart).padding(top = 32.dp)) { Icon(Icons.Default.Close, "Close", tint = Color.White) }
+    }
+  }
+}
+
+/** Shows a recorded or picked video, plays it, and lets you add a caption before sending. */
+@Composable
+private fun VideoSendDialog(uri: Uri, onDismiss: () -> Unit, onSend: (String) -> Unit) {
+  var caption by remember { mutableStateOf("") }
+  Dialog(onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    Column(Modifier.fillMaxSize().background(Color.Black).imePadding()) {
+      IconButton(onDismiss, Modifier.padding(top = 32.dp)) { Icon(Icons.Default.Close, "Cancel", tint = Color.White) }
+      VideoPlayerSurface(uri, Modifier.weight(1f).fillMaxWidth())
+      Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        OutlinedTextField(
+          caption, { caption = it }, placeholder = { Text("Add a caption…") }, maxLines = 3,
+          modifier = Modifier.weight(1f),
+          colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+            focusedTextColor = Color.White, unfocusedTextColor = Color.White, focusedBorderColor = Brand,
+          ),
+        )
+        Spacer(Modifier.width(6.dp))
+        Box(Modifier.size(52.dp).clip(CircleShape).background(Brand).clickable { onSend(caption.trim()) }, contentAlignment = Alignment.Center) {
+          Icon(Icons.AutoMirrored.Filled.Send, "Send", tint = Color.White)
+        }
+      }
     }
   }
 }
