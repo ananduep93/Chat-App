@@ -114,7 +114,9 @@ function Root() {
   if (!configured) {
     return (
       <div className="login"><div className="card"><img className="logo" src="/icon.png" alt="" /><h1>Chat App</h1>
-        <p>This copy of Chat App was built without its Firebase settings, so it can't connect. Build it with the GitHub workflow, which adds them.</p></div></div>
+        <p>{window.desktop
+          ? "This copy of Chat App was built without its Firebase settings, so it can't connect. Build it with the GitHub workflow, which adds them."
+          : "This web version of Chat App doesn't have its Firebase settings yet, so it can't connect. Add VITE_FIREBASE_CONFIG to the web project and build it again."}</p></div></div>
     );
   }
   if (user === undefined || (user && profileOk === null)) {
