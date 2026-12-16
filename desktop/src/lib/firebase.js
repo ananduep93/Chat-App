@@ -1,5 +1,5 @@
 import { initializeApp } from "firebase/app";
-import { getAuth, connectAuthEmulator, indexedDBLocalPersistence, initializeAuth, browserLocalPersistence } from "firebase/auth";
+import { getAuth, connectAuthEmulator, indexedDBLocalPersistence, initializeAuth, browserLocalPersistence, browserPopupRedirectResolver } from "firebase/auth";
 import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, connectFirestoreEmulator } from "firebase/firestore";
 import { firebaseConfig, EMULATOR } from "../config.js";
 
@@ -9,7 +9,14 @@ export const configured = !!firebaseConfig;
 const sameOriginAuth = !window.desktop && import.meta.env.VITE_AUTH_SAME_ORIGIN === "1" && location.protocol === "https:";
 const config = configured && sameOriginAuth ? { ...firebaseConfig, authDomain: location.host } : firebaseConfig;
 export const app = configured ? initializeApp(config) : null;
-export const auth = app ? initializeAuth(app, { persistence: [indexedDBLocalPersistence, browserLocalPersistence] }) : null;
+// The web version signs in with a Google popup or redirect, which needs the popup/redirect
+// resolver; the laptop app signs in from its own window and doesn't.
+export const auth = app
+  ? initializeAuth(app, {
+      persistence: [indexedDBLocalPersistence, browserLocalPersistence],
+      ...(window.desktop ? {} : { popupRedirectResolver: browserPopupRedirectResolver }),
+    })
+  : null;
 // Like the phone app, Firestore keeps an offline copy: chats open instantly and messages
 // written without a connection are sent later.
 export const db = app
